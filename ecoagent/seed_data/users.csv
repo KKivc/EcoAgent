@@ -1,0 +1,6 @@
+﻿id,name,level,phone,address,preferences
+1,张三,platinum,138****8888,北京市朝阳区建国路88号,"{""shipping"": ""京东自营"", ""brand_preference"": [""华为"", ""Apple""]}"
+2,李四,gold,139****6666,上海市浦东新区张江路100号,"{""shipping"": ""顺丰速运"", ""brand_preference"": [""小米""]}"
+3,王五,silver,137****5555,广州市天河区体育西路50号,"{""shipping"": ""中通快递""}"
+4,赵六,regular,136****2222,深圳市南山区科技园南路1号,"{""brand_preference"": [""Apple"", ""Sony""]}"
+5,钱七,regular,135****9999,杭州市西湖区文三路200号,{}

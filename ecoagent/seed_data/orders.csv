@@ -1,0 +1,11 @@
+﻿id,order_no,user_id,product_id,quantity,total_price,status
+1,JD20240001,1,1,1,6999.0,delivered
+2,JD20240002,1,5,1,8999.0,shipped
+3,JD20240003,2,3,2,9998.0,delivered
+4,JD20240004,2,13,1,129.0,pending
+5,JD20240005,3,2,1,9999.0,returned
+6,JD20240006,3,10,1,2999.0,delivered
+7,JD20240007,4,7,1,7999.0,shipped
+8,JD20240008,5,4,1,10999.0,delivered
+9,JD20240009,5,11,2,3998.0,refunding
+10,JD20240010,1,12,1,1499.0,delivered

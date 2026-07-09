@@ -1,0 +1,46 @@
+[project]
+name = "ecoagent"
+version = "0.1.0"
+description = "An e-commerce customer service Multi-Agent demo project"
+requires-python = ">=3.10"
+dependencies = [
+    "langgraph>=0.4",
+    "streamlit>=1.40",
+    "chromadb>=0.6",
+    "redis>=5.0",
+    "fakeredis>=2.0",
+    "openai>=1.60",
+    "pymupdf>=1.25",
+    "python-docx>=1.1",
+    "sqlalchemy>=2.0",
+    "aiosqlite>=0.20",
+    "fastapi>=0.115",
+    "uvicorn>=0.34",
+    "httpx>=0.28",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=1.4.0",
+    "pytest-cov>=5.0",
+    "ruff>=0.8",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-x -v"
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["ecoagent*"]
