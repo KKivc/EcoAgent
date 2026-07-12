@@ -34,22 +34,22 @@
 
 ### S01 — Infra 层（LLM / Trace / Memory / Prompt）— 前提: S00
 
-- [ ] Task: 实现 LLM 抽象层（从 flexirag 迁入简化）
+- [x] Task: 实现 LLM 抽象层（从 flexirag 迁入简化）
   - BaseLLM + OpenAILLM + ModelConfig + create_llm 工厂
   - 支持 base_url / api_key / model 配置
   - 验证：单元测试 mock API 可调用
 
-- [ ] Task: 实现 AgentTrace（Trace 数据结构 + Collector）
+- [x] Task: 实现 AgentTrace（Trace 数据结构 + Collector）
   - TraceStep / AgentTrace dataclass
   - TraceCollector（收集步骤 + 序列化）
   - 验证：单元测试验证 step 收集和序列化正确
 
-- [ ] Task: 实现 Memory Manager
+- [x] Task: 实现 Memory Manager
   - ShortTermMemory（Redis/fakeredis，存对话上下文）
   - LongTermMemory（SQLite 存用户画像 + ChromaDB 存事实记忆）
   - 验证：短期记忆可追加读取，长期记忆可存储检索
 
-- [ ] Task: 实现 Prompt Manager
+- [x] Task: 实现 Prompt Manager
   - load_prompt(name) → str
   - prompts/ 目录下各 .md 文件（router / product / order / policy / evaluator）
   - 基础 prompt 内容（后续可优化）

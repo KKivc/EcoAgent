@@ -293,10 +293,10 @@ ecoagent/infra/prompts/
 
 ## 7. 验收标准
 
-- [ ] LLM 三种方法 mock 测试通过
-- [ ] TraceCollector 收集步骤并生成完整 AgentTrace
-- [ ] ShortTermMemory 在 fakeredis 下写入 + 读取成功
-- [ ] LongTermMemory 用户画像 CRUD 通过
-- [ ] PromptManager.load(router) 返回非空字符串
-- [ ] 所有测试通过 + ruff clean
+- [x] LLM 三种方法 mock 测试通过
+- [x] TraceCollector 收集步骤并生成完整 AgentTrace
+- [x] ShortTermMemory 在 fakeredis 下写入 + 读取成功
+- [x] LongTermMemory 用户画像 CRUD 通过
+- [x] PromptManager.load(router) 返回非空字符串
+- [x] 所有测试通过 + ruff clean
 - [ ] **审核门禁：本 spec 完成后须由人审核确认，确认后询问是否要 git commit，再进入下一个 spec**

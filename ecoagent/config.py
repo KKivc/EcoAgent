@@ -12,8 +12,9 @@ class Config:
 
     # LLM
     llm_api_key: str = ""
-    llm_base_url: str = "https://api.siliconflow.cn/v1"
-    llm_model: str = "Qwen/Qwen3-8B"
+    llm_base_url: str = "https://opencode.ai/zen/go/v1"
+    llm_model: str = "deepseek-v4-flash"
+    llm_provider: str = "openai"
 
     # LLM-as-Judge
     judge_api_key: str = ""
@@ -48,9 +49,10 @@ class Config:
 def load_config() -> Config:
     """从环境变量加载配置，缺失的 key 保持默认值。"""
     return Config(
-        llm_api_key=os.getenv("LLM_API_KEY", ""),
-        llm_base_url=os.getenv("LLM_BASE_URL", "https://api.siliconflow.cn/v1"),
-        llm_model=os.getenv("LLM_MODEL", "Qwen/Qwen3-8B"),
+        llm_api_key=os.getenv("OPENCODE_API_KEY", ""),
+        llm_base_url=os.getenv("LLM_BASE_URL", "https://opencode.ai/zen/go/v1"),
+        llm_model=os.getenv("LLM_MODEL", "deepseek-v4-flash"),
+        llm_provider=os.getenv("LLM_PROVIDER", "openai"),
         judge_api_key=os.getenv("JUDGE_API_KEY", ""),
         judge_base_url=os.getenv("JUDGE_BASE_URL", "https://api.siliconflow.cn/v1"),
         judge_model=os.getenv("JUDGE_MODEL", "Qwen/Qwen3-30B"),

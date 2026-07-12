@@ -549,6 +549,7 @@ class ToolCall:
 - API key 用 `.env.example` 留空占位
 - 提交前跑 `ruff format .` + `ruff check .`
 - Trace 数据结构保持统一（TraceStep）
+- 每个 spec 完成后更新 spec 文件中对应的 `- [ ]` → `- [x]`，不等人提醒
 - 每个 spec 实现完成后验证通过再进下一个
 - **审核门禁：每个 spec 实现完成后，必须由人审核确认才能进入下一个 spec。审核通过后询问是否需要 `git commit`，用户确认后再继续**
 

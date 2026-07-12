@@ -28,7 +28,14 @@ class TestModels:
 
     @pytest.mark.asyncio
     async def test_create_product(self, session: AsyncSession):
-        p = Product(name="测试商品", description="描述", price=99.0, category="配件", brand="测试牌", stock=10)
+        p = Product(
+            name="测试商品",
+            description="描述",
+            price=99.0,
+            category="配件",
+            brand="测试牌",
+            stock=10,
+        )
         session.add(p)
         await session.commit()
 
@@ -40,7 +47,14 @@ class TestModels:
 
     @pytest.mark.asyncio
     async def test_create_order(self, session: AsyncSession):
-        o = Order(order_no="TEST001", user_id=1, product_id=1, quantity=2, total_price=198.0, status="pending")
+        o = Order(
+            order_no="TEST001",
+            user_id=1,
+            product_id=1,
+            quantity=2,
+            total_price=198.0,
+            status="pending",
+        )
         session.add(o)
         await session.commit()
 

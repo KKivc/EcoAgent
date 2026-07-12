@@ -1,1 +1,256 @@
-"""Tool Registry — 工具注册与执行"""
+"""Tool Registry — 工具注册与执行
+
+为电商客服 Agent 提供可被 LLM 调用的工具函数列表及实现。
+每个工具包含 OpenAI-compatible function calling schema 定义。
+"""
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ecoagent.data.models import Order, Product
+from ecoagent.data.repository import OrderRepository, ProductRepository, UserRepository
+
+# ── Class-based tools ──────────────────────────────
+
+from ecoagent.tools.base import BaseTool, ToolSpec
+from ecoagent.tools.kb_search import KBSearchTool
+from ecoagent.tools.logistics import LogisticsTrackTool
+from ecoagent.tools.membership import MembershipQueryTool
+from ecoagent.tools.order import OrderQueryTool, OrderReturnTool
+from ecoagent.tools.product import ProductDetailTool, ProductSearchTool
+from ecoagent.tools.registry import ToolRegistry
+
+__all__ = [
+    "BaseTool",
+    "ToolSpec",
+    "ToolRegistry",
+    "ProductSearchTool",
+    "ProductDetailTool",
+    "OrderQueryTool",
+    "OrderReturnTool",
+    "LogisticsTrackTool",
+    "KBSearchTool",
+    "MembershipQueryTool",
+    # Legacy functional API
+    "TOOL_DEFINITIONS",
+    "search_products",
+    "get_product_detail",
+    "get_order_status",
+    "get_user_orders",
+    "cancel_order",
+    "get_user_membership",
+]
+
+
+def create_registry(session: AsyncSession) -> ToolRegistry:
+    """创建一个预注册了所有工具的注册表实例。"""
+    r = ToolRegistry()
+    r.register(ProductSearchTool(session=session))
+    r.register(ProductDetailTool(session=session))
+    r.register(OrderQueryTool(session=session))
+    r.register(OrderReturnTool(session=session))
+    r.register(LogisticsTrackTool(session=session))
+    r.register(KBSearchTool())
+    r.register(MembershipQueryTool(session=session))
+    return r
+
+
+# ── OpenAI-compatible 工具定义 ──────────────────────────
+
+
+TOOL_DEFINITIONS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search_products",
+            "description": "按关键词搜索商品，可选价格区间筛选",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "keyword": {
+                        "type": "string",
+                        "description": "搜索关键词（匹配商品名称与描述）",
+                    },
+                    "price_min": {
+                        "type": "number",
+                        "description": "最低价格（含）",
+                    },
+                    "price_max": {
+                        "type": "number",
+                        "description": "最高价格（含）",
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_product_detail",
+            "description": "获取单个商品的详细信息",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "product_id": {
+                        "type": "integer",
+                        "description": "商品 ID",
+                    },
+                },
+                "required": ["product_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_order_status",
+            "description": "查询订单当前状态",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "order_no": {
+                        "type": "string",
+                        "description": "订单号",
+                    },
+                },
+                "required": ["order_no"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_user_orders",
+            "description": "查询用户的所有订单",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "user_id": {
+                        "type": "integer",
+                        "description": "用户 ID",
+                    },
+                },
+                "required": ["user_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cancel_order",
+            "description": "取消待处理订单（已发货订单不可取消）",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "order_no": {
+                        "type": "string",
+                        "description": "订单号",
+                    },
+                },
+                "required": ["order_no"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_user_membership",
+            "description": "查询用户的会员等级",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "user_id": {
+                        "type": "integer",
+                        "description": "用户 ID",
+                    },
+                },
+                "required": ["user_id"],
+            },
+        },
+    },
+]
+
+
+# ── 工具函数实现 ────────────────────────────────────────
+
+
+async def search_products(
+    session: AsyncSession,
+    keyword: str | None = None,
+    price_min: float | None = None,
+    price_max: float | None = None,
+) -> list[Product]:
+    """按关键词和价格区间搜索商品。"""
+    repo = ProductRepository(session)
+    return await repo.search(keyword=keyword, min_price=price_min, max_price=price_max)
+
+
+async def get_product_detail(
+    session: AsyncSession,
+    product_id: int,
+) -> Product | None:
+    """获取商品详情。"""
+    if product_id <= 0:
+        return None
+    repo = ProductRepository(session)
+    return await repo.get_by_id(product_id)
+
+
+async def get_order_status(
+    session: AsyncSession,
+    order_no: str,
+) -> Order | None:
+    """查询订单状态。"""
+    if not order_no:
+        return None
+    repo = OrderRepository(session)
+    return await repo.get_by_order_no(order_no)
+
+
+async def get_user_orders(
+    session: AsyncSession,
+    user_id: int,
+) -> list[Order]:
+    """查询用户的所有订单。"""
+    repo = OrderRepository(session)
+    return await repo.get_by_user_id(user_id)
+
+
+async def cancel_order(
+    session: AsyncSession,
+    order_no: str,
+) -> tuple[bool, str]:
+    """取消订单。只有待处理（pending）状态的订单可取消。"""
+    if not order_no:
+        return False, "订单号不能为空"
+
+    repo = OrderRepository(session)
+    order = await repo.get_by_order_no(order_no)
+
+    if order is None:
+        return False, f"订单 {order_no} 不存在"
+
+    if order.status != "pending":
+        return False, f"订单当前状态为「{order.status}」，不可取消"
+
+    order.status = "cancelled"
+    await session.flush()
+    return True, f"订单 {order_no} 已成功取消"
+
+
+async def get_user_membership(
+    session: AsyncSession,
+    user_id: int,
+) -> dict | None:
+    """查询用户的会员等级"""
+    repo = UserRepository(session)
+
+    if user_id <= 0:
+        return None
+
+    user = await repo.get_by_id(user_id)
+
+    if user is None:
+        return None
+
+    return {"user_id": user.id, "level": user.level}

@@ -292,7 +292,7 @@ Fallback 数据（最少 10 个商品 5 个订单）直接写在 `seed.py` 硬�
 ## 10. 验收标准
 
 - [x] `uv sync` exit 0
-- [x] `uv run pytest -x -v` ≥ 5 个测试通过（实际 19 个）
+- [x] `uv run pytest -x -v` ≥ 5 个测试通过（实际 86 个）
 - [x] `uv run ruff check .` 0 errors
 - [x] `uv run python -m ecoagent.seed` SQLite 数据库写入成功
 - [x] `.env.example` 所有 key 占位符无实际值

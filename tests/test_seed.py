@@ -16,8 +16,13 @@ async def test_seed_fills_database():
 
     engine = get_engine()
     async with engine.connect() as conn:
-        for table, label in [(Product, "products"), (Order, "orders"), (User, "users"),
-                             (Logistic, "logistics"), (Category, "categories")]:
+        for table, label in [
+            (Product, "products"),
+            (Order, "orders"),
+            (User, "users"),
+            (Logistic, "logistics"),
+            (Category, "categories"),
+        ]:
             result = await conn.execute(select(table).limit(1))
             row = result.scalar_one_or_none()
             assert row is not None, f"Table {label} is empty after seed"

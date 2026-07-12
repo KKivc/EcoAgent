@@ -3,6 +3,7 @@
 > Feature: Agent 引擎（LangGraph 图 + FastAPI）
 > 对应 S03 + S03b
 > 前置: Spec-02（LLM/Trace/Memory）+ Spec-03（Tool Registry）+ Spec-01（数据模型）
+> 进度: ✅ `CustomerServiceAgent` — LangGraph 单 Agent 工具调用图 (`call_llm` ↔ `execute_tools`)，28 个测试通过
 
 ---
 

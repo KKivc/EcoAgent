@@ -51,11 +51,34 @@ def logistic_repo(session):
 class TestProductRepository:
     @pytest.mark.asyncio
     async def test_search_by_keyword(self, session: AsyncSession, product_repo: ProductRepository):
-        session.add_all([
-            Product(name="华为手机", description="旗舰手机", price=6999.0, category="手机", brand="华为", stock=10),
-            Product(name="小米手机", description="性价比手机", price=3999.0, category="手机", brand="小米", stock=20),
-            Product(name="华为平板", description="平板电脑", price=4999.0, category="平板", brand="华为", stock=5),
-        ])
+        session.add_all(
+            [
+                Product(
+                    name="华为手机",
+                    description="旗舰手机",
+                    price=6999.0,
+                    category="手机",
+                    brand="华为",
+                    stock=10,
+                ),
+                Product(
+                    name="小米手机",
+                    description="性价比手机",
+                    price=3999.0,
+                    category="手机",
+                    brand="小米",
+                    stock=20,
+                ),
+                Product(
+                    name="华为平板",
+                    description="平板电脑",
+                    price=4999.0,
+                    category="平板",
+                    brand="华为",
+                    stock=5,
+                ),
+            ]
+        )
         await session.flush()
 
         results = await product_repo.search(keyword="华为")
@@ -63,12 +86,27 @@ class TestProductRepository:
         assert all("华为" in r.name or "华为" in r.description for r in results)
 
     @pytest.mark.asyncio
-    async def test_search_by_price_range(self, session: AsyncSession, product_repo: ProductRepository):
-        session.add_all([
-            Product(name="低价品", description="a", price=100.0, category="配件", brand="A", stock=1),
-            Product(name="中价品", description="b", price=500.0, category="配件", brand="B", stock=1),
-            Product(name="高价品", description="c", price=1000.0, category="配件", brand="C", stock=1),
-        ])
+    async def test_search_by_price_range(
+        self, session: AsyncSession, product_repo: ProductRepository
+    ):
+        session.add_all(
+            [
+                Product(
+                    name="低价品", description="a", price=100.0, category="配件", brand="A", stock=1
+                ),
+                Product(
+                    name="中价品", description="b", price=500.0, category="配件", brand="B", stock=1
+                ),
+                Product(
+                    name="高价品",
+                    description="c",
+                    price=1000.0,
+                    category="配件",
+                    brand="C",
+                    stock=1,
+                ),
+            ]
+        )
         await session.flush()
 
         results = await product_repo.search(min_price=200.0, max_price=800.0)
@@ -94,7 +132,14 @@ class TestProductRepository:
 class TestOrderRepository:
     @pytest.mark.asyncio
     async def test_get_by_order_no(self, session: AsyncSession, order_repo: OrderRepository):
-        o = Order(order_no="ORD001", user_id=1, product_id=1, quantity=1, total_price=100.0, status="pending")
+        o = Order(
+            order_no="ORD001",
+            user_id=1,
+            product_id=1,
+            quantity=1,
+            total_price=100.0,
+            status="pending",
+        )
         session.add(o)
         await session.flush()
 
@@ -109,11 +154,34 @@ class TestOrderRepository:
 
     @pytest.mark.asyncio
     async def test_get_by_user_id(self, session: AsyncSession, order_repo: OrderRepository):
-        session.add_all([
-            Order(order_no="O1", user_id=1, product_id=1, quantity=1, total_price=10.0, status="pending"),
-            Order(order_no="O2", user_id=1, product_id=2, quantity=2, total_price=20.0, status="shipped"),
-            Order(order_no="O3", user_id=2, product_id=1, quantity=1, total_price=10.0, status="pending"),
-        ])
+        session.add_all(
+            [
+                Order(
+                    order_no="O1",
+                    user_id=1,
+                    product_id=1,
+                    quantity=1,
+                    total_price=10.0,
+                    status="pending",
+                ),
+                Order(
+                    order_no="O2",
+                    user_id=1,
+                    product_id=2,
+                    quantity=2,
+                    total_price=20.0,
+                    status="shipped",
+                ),
+                Order(
+                    order_no="O3",
+                    user_id=2,
+                    product_id=1,
+                    quantity=1,
+                    total_price=10.0,
+                    status="pending",
+                ),
+            ]
+        )
         await session.flush()
 
         results = await order_repo.get_by_user_id(1)

@@ -4,6 +4,7 @@
 > 对应 S02
 > 前置: Spec-02（依赖 LLM 层用于 Tool Schema 生成）+ Spec-01（依赖数据模型）
 > 注意: Tool 本身不调 LLM，只调 repository + rag.retriever
+> 进度: ✅ 类架构实现完成：BaseTool + ToolSpec + ToolRegistry + 7 个工具类，194 个测试通过，ruff clean
 
 ---
 
@@ -207,10 +208,10 @@ registry.register(MembershipQueryTool())
 
 ## 6. 验收标准
 
-- [ ] 全部 7 个 Tool 注册到 registry
-- [ ] 每个 Tool 的 `to_openai_tool()` 输出合法 OpenAI function calling schema
-- [ ] 每个 Tool 的 `execute()` 在 mock 数据下返回非空字符串
-- [ ] registry.execute("product_search", keyword="手机") 返回结果
-- [ ] Tool 输出格式为结构化文本（非 JSON）
-- [ ] 所有测试通过 + ruff clean
-- [ ] **审核门禁：本 spec 完成后须由人审核确认，确认后询问是否要 git commit，再进入下一个 spec**
+- [x] 全部 7 个 Tool 注册到 registry
+- [x] 每个 Tool 的 `to_openai_tool()` 输出合法 OpenAI function calling schema
+- [x] 每个 Tool 的 `execute()` 在 mock 数据下返回非空字符串
+- [x] registry.execute("product_search", keyword="手机") 返回结果
+- [x] Tool 输出格式为结构化文本（非 JSON）
+- [x] 所有测试通过 + ruff clean
+- [x] **审核门禁：本 spec 完成后须由人审核确认，确认后询问是否要 git commit，再进入下一个 spec**
