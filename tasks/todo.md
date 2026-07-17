@@ -18,7 +18,7 @@ Plan-01 目标：搭建 RAG 基础设施，实现上传文档 → 解析 → 切
   - Verify: `uv run python -c "import markitdown; print(markitdown.__version__)"` 打印版本号
   - Files: `pyproject.toml`
 
-- [ ] Task 1.2: 实现 DocumentConverter
+- [x] Task 1.2: 实现 DocumentConverter
   - Acceptance: 
     - `DocumentConverter(BaseParser).parse(file_path)` 返回 `ParseResult`
     - `ParseResult.content` 输出 Markdown 格式文本（保留 `# - >` 标记）
