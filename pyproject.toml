@@ -7,6 +7,7 @@ dependencies = [
     "langgraph>=0.4",
     "streamlit>=1.40",
     "chromadb>=0.6",
+    "markitdown>=0.1",
     "redis>=5.0",
     "fakeredis>=2.0",
     "openai>=1.60",
