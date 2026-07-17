@@ -28,7 +28,7 @@ Plan-01 目标：搭建 RAG 基础设施，实现上传文档 → 解析 → 切
   - Verify: `uv run python -c "from ecoagent.rag.parser import create_parser; p=create_parser('test.md'); print(p.parse('tests/fixtures/sample.md'))"` 返回非空 ParseResult
   - Files: `ecoagent/rag/parser/converter.py`（新）, `ecoagent/rag/parser/__init__.py`（改）
 
-- [ ] Task 1.3: 删除旧 Parser，更新工厂
+- [x] Task 1.3: 删除旧 Parser，更新工厂
   - Acceptance: 
     - `create_parser('.md')` / `create_parser('.pdf')` / `create_parser('.docx')` 全部返回 DocumentConverter
     - 旧文件（markdown_parser.py / pdf_parser.py / docx_parser.py）已删除
