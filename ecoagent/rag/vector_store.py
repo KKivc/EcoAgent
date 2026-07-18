@@ -1,0 +1,151 @@
+"""VectorStore — ChromaDB-backed vector storage for RAG pipeline.
+
+用法:
+    store = VectorStore.from_config()
+    count = store.add_documents(chunks)
+    results = store.query("退货政策是什么", top_k=5)
+
+EmbeddingService disabled 时 add/query 返回 0/[]，不报错。
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from ecoagent.rag.chunker import Chunk
+from ecoagent.rag.embedding import EmbeddingService
+
+logger = logging.getLogger(__name__)
+
+
+class VectorStore:
+    """ChromaDB 向量存储，管理文档的写入、检索与删除。
+
+    Args:
+        chroma_path: ChromaDB 持久化目录路径。
+        embedding_service: :class:`EmbeddingService` 实例。
+        _client: 可选 ChromaDB 客户端（用于测试注入 EphemeralClient）。
+    """
+
+    COLLECTION_NAME: str = "documents"
+
+    def __init__(
+        self,
+        chroma_path: str,
+        embedding_service: EmbeddingService,
+        _client: Any = None,
+    ):
+        self._chroma_path = chroma_path
+        self._embedding_service = embedding_service
+        self._client: Any = _client  # None = lazy init on first use
+
+    # ── Public API ────────────────────────────────────────────
+
+    @classmethod
+    def from_config(cls) -> VectorStore:
+        """从环境配置创建 VectorStore。
+
+        内部调用 ``load_config()`` 读取 ``chroma_path`` 和 embedding 配置。
+        """
+        from ecoagent.config import load_config
+
+        cfg = load_config()
+        embedding_service = EmbeddingService.from_config()
+        return cls(
+            chroma_path=cfg.chroma_path,
+            embedding_service=embedding_service,
+        )
+
+    def add_documents(self, chunks: list[Chunk]) -> int:
+        """批量写入文档 Chunk。
+
+        将 chunk 内容通过 EmbeddingService 向量化后写入 ChromaDB。
+        当 EmbeddingService disabled 时返回 0 并不写数据库。
+
+        Args:
+            chunks: 待写入的 Chunk 列表。
+
+        Returns:
+            实际写入的 Chunk 数量。
+        """
+        if not chunks:
+            return 0
+
+        texts = [c.content for c in chunks]
+        embeddings = self._embedding_service.embed_batch(texts)
+        if not embeddings:
+            logger.warning(
+                "VectorStore.add_documents skipped: EmbeddingService returned empty."
+            )
+            return 0
+
+        ids = [f"{c.source}::{c.chunk_index}" for c in chunks]
+        metadatas = [
+            {"source": c.source, "chunk_index": c.chunk_index}
+            for c in chunks
+        ]
+
+        collection = self._get_collection()
+        collection.add(
+            ids=ids,
+            embeddings=embeddings,
+            metadatas=metadatas,
+            documents=texts,
+        )
+        return len(chunks)
+
+    def query(self, query_text: str, top_k: int = 5) -> list[dict]:
+        """向量检索。按语义相似度返回 Top-K Chunk。
+
+        当 EmbeddingService disabled 时返回空列表。
+
+        Args:
+            query_text: 查询文本。
+            top_k: 返回结果数量上限。默认 5。
+
+        Returns:
+            ``[{content, score, source, chunk_index, metadata}, ...]``
+        """
+        # Slice 2: stub — no-op when embedding disabled, placeholder otherwise
+        _ = top_k
+        _ = query_text
+        return []
+
+    def delete_document(self, source: str) -> None:
+        """删除指定来源的所有 Chunk。
+
+        Args:
+            source: 文档来源文件名。
+        """
+        # Slice 3: stub — no-op
+        _ = source
+
+    def list_documents(self) -> list[str]:
+        """列出所有已索引的文档来源。
+
+        Returns:
+            来源文件名列表，按字母序排序。
+        """
+        # Slice 3: stub — returns empty list
+        return []
+
+    # ── Internals ─────────────────────────────────────────────
+
+    def _ensure_client(self) -> None:
+        """延迟初始化 ChromaDB PersistentClient。"""
+        if self._client is None:
+            import chromadb
+
+            self._client = chromadb.PersistentClient(path=self._chroma_path)
+
+    def _get_collection(self) -> Any:
+        """获取或创建 ``documents`` 集合。
+
+        始终使用 ``embedding_function=None``，由调用方传入显式 embedding。
+        """
+        self._ensure_client()
+        return self._client.get_or_create_collection(
+            name=self.COLLECTION_NAME,
+            embedding_function=None,
+        )
