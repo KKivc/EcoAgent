@@ -56,7 +56,7 @@ Plan-01 目标：搭建 RAG 基础设施，实现上传文档 → 解析 → 切
 
 ## Chunker
 
-- [ ] Task 2.1: 实现标题结构感知 Chunker
+- [x] Task 2.1: 实现标题结构感知 Chunker
   - Acceptance:
     - `Chunker.chunk(parse_result, source)` → `list[Chunk]`
     - `Chunk` 含 content / source / chunk_index / heading_path / metadata

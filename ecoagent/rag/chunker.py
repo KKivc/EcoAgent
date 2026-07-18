@@ -1,10 +1,10 @@
-"""Chunker — content segmentation with VLM image description injection.
+"""Chunker — content segmentation with heading-aware splitting.
 
-**Current scope (Task 1.4):** replaces ``[image_<sha8>]`` markers with
-VLM-generated text descriptions.  Produces a single chunk per document.
-
-**Planned (Task 2.1):** heading-aware splitting, max chunk size, overlap, etc.
-The ``Chunk`` dataclass is already designed to be forward-compatible.
+Splits parsed documents by ``##`` / ``###`` heading boundaries, tracks
+heading_path hierarchy, protects code-block ``#`` from false detection,
+keeps tables intact, falls back to paragraph splitting when no headings
+are present, and enforces ``max_chunk_size`` with ``overlap`` for
+oversized chunks.  Also handles VLM image-description injection.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ class Chunk:
         content: Text content (image markers already resolved).
         source: Original filename.
         chunk_index: Zero-based position in the chunk sequence.
-        heading_path: Hierarchical heading path (populated by Task 2.1).
+        heading_path: Hierarchical heading path e.g. ``["Section 1", "Sub A"]``.
         metadata: Arbitrary key-value metadata (page, tokens, etc.).
     """
 
