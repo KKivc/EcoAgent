@@ -294,7 +294,8 @@ class TestChunkerHeadingSplit:
         )
         chunker = Chunker()
         chunks = chunker.chunk(result, source="test.md")
-        assert len(chunks) == 1
+        # Fallback: no # markers at all → paragraph split
+        assert len(chunks) == 3
         assert "Just some plain text." in chunks[0].content
 
     def test_split_at_h2_headings(self):
@@ -485,6 +486,43 @@ class TestChunkerTableIntegrity:
         assert len(chunks) == 2
         assert "| A | B |" in chunks[0].content
         assert "| C | D |" in chunks[1].content
+
+
+class TestChunkerFallback:
+    """No-heading fallback: paragraph → sentence splitting."""
+
+    def test_no_headings_paragraph_split(self):
+        """Document without ##/### → split by paragraphs (blank lines)."""
+        content = "First paragraph.\n\nSecond paragraph.\n\nThird paragraph."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 3
+        assert "First paragraph." in chunks[0].content
+        assert "Second paragraph." in chunks[1].content
+        assert "Third paragraph." in chunks[2].content
+        assert all(c.heading_path == [] for c in chunks)
+
+    def test_no_headings_single_paragraph(self):
+        """Single paragraph → single chunk."""
+        content = "Just one paragraph with no blank lines."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 1
+
+    def test_no_headings_multiple_blank_lines(self):
+        """Multiple blank lines treated as single paragraph boundary."""
+        content = "First.\n\n\n\nSecond."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 2
+
+    def test_headings_still_take_priority(self):
+        """If headings exist, heading split is used, not fallback."""
+        content = "Pre.\n\n## Section\n\nBody."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 2
+        assert chunks[1].heading_path == ["Section"]
 
 
 # ── Mock helpers ──────────────────────────────────────────────

@@ -116,6 +116,7 @@ class Chunker:
         current_lines: list[str] = []
         current_path: list[str] = []
         last_h2_title: str | None = None
+        heading_detected: bool = False
         in_code_block: bool = False
         code_fence: str | None = None
 
@@ -146,11 +147,13 @@ class Chunker:
                 h2_match = H2_RE.match(line)
                 h3_match = H3_RE.match(line) if not h2_match else None
                 if h2_match:
+                    heading_detected = True
                     _flush()
                     title = h2_match.group(1).strip()
                     last_h2_title = title
                     current_path = [title]
                 elif h3_match:
+                    heading_detected = True
                     _flush()
                     title = h3_match.group(1).strip()
                     current_path = (
@@ -160,6 +163,16 @@ class Chunker:
             current_lines.append(line)
 
         _flush()
+
+        # ── Fallback: paragraph splitting when no headings ─
+        # "无标题文档兜底" — apply only when NO heading markers (h1-h6) exist.
+        if not heading_detected and len(sections) <= 1:
+            has_any_heading = bool(re.search(r"^#{1,6}\s+\S", content, re.MULTILINE))
+            if not has_any_heading:
+                paragraphs = re.split(r"\n\n+", content.strip())
+                paragraphs = [p.strip() for p in paragraphs if p.strip()]
+                if len(paragraphs) > 1:
+                    return [(p, []) for p in paragraphs]
 
         return list(zip(
             ("\n".join(sec).rstrip() for sec in sections),
