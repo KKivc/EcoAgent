@@ -102,45 +102,6 @@ def _dedup_sequence(seq):
     return result
 
 
-@pytest.fixture(scope="module")
-def sample_pdf():
-    """生成一个含文本和表格的测试用 PDF（用英文避免 CJK 字体问题）"""
-    import pymupdf
-
-    doc = pymupdf.open()
-    page = doc.new_page()
-
-    page.insert_text((72, 72), "Return Policy", fontsize=20)
-    page.insert_text((72, 110), "We support 7-day no-reason returns.", fontsize=12)
-    page.insert_text((72, 140), "Conditions:", fontsize=14)
-
-    conditions = [
-        "1. Product unused",
-        "2. Package intact",
-        "3. Applied within period",
-    ]
-    for i, line in enumerate(conditions):
-        page.insert_text((90, 170 + i * 20), line, fontsize=11)
-
-    page.insert_text((72, 260), "Return Fee Table", fontsize=14)
-    headers = ["Reason", "Buyer Pays", "Seller Pays"]
-    page.insert_text((72, 290), f"{' | '.join(headers)}", fontsize=11)
-    rows = [
-        ["Quality Issue", "No", "Yes"],
-        ["No Reason", "Shipping", "No"],
-        ["Wrong Item", "No", "Yes"],
-    ]
-    for i, row in enumerate(rows):
-        page.insert_text((72, 315 + i * 20), " | ".join(row), fontsize=11)
-
-    fd, tmp_path = tempfile.mkstemp(suffix=".pdf")
-    os.close(fd)
-    doc.save(tmp_path)
-    doc.close()
-    yield tmp_path
-    os.unlink(tmp_path)
-
-
 def test_create_parser_for_pdf():
     """create_parser('.pdf') 返回 PDFParser 实例"""
     parser = create_parser("policy.pdf")
@@ -207,8 +168,6 @@ def test_parse_nonexistent_file():
 
 def test_extract_images_saves_png(sample_pdf_with_images):
     """_extract_images 将 PDF 图片存为 PNG 文件，返回含 sha256/path 的 dict"""
-    import hashlib
-
     with tempfile.TemporaryDirectory() as tmpdir:
         images = DocumentConverter._extract_images(
             sample_pdf_with_images, ".pdf", cache_dir=tmpdir

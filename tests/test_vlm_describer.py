@@ -130,7 +130,7 @@ class TestVLMDescriberWithKey:
             api_key="sk-test", base_url="https://test.api/v1", model="qwen-vl-plus"
         )
 
-        with _patch_openai(mock_response_text) as mock_client:
+        with _patch_openai(mock_response_text):
             result = describer.describe(sample_image, prompt="Describe in Chinese")
 
         assert result == mock_response_text
@@ -164,7 +164,7 @@ def _patch_openai(response_text: str):
     fake_client.chat = fake_chat
 
     patcher = mock.patch("openai.OpenAI", return_value=fake_client)
-    mock_openai = patcher.start()
+    patcher.start()
 
     # Return both the patcher so caller can stop, and fake_client for assertions
     class PatcherContext:
