@@ -433,6 +433,60 @@ class TestChunkerHeadingPath:
         assert chunks[0].heading_path == ["Header"]
 
 
+class TestChunkerTableIntegrity:
+    """Tables are kept whole within a single chunk."""
+
+    def test_table_under_heading_stays_intact(self):
+        """A full markdown table lives in one chunk under its heading."""
+        content = (
+            "## Comparison\n\n"
+            "| Feature | Free | Pro |\n"
+            "|--------|------|-----|\n"
+            "| Export | No   | Yes |\n"
+            "| API    | No   | Yes |\n\n"
+            "## Pricing\n\nDetails."
+        )
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 2
+        assert chunks[0].heading_path == ["Comparison"]
+        # All table rows in same chunk
+        assert "| Feature | Free | Pro |" in chunks[0].content
+        assert "| API    | No   | Yes |" in chunks[0].content
+        assert chunks[1].heading_path == ["Pricing"]
+
+    def test_table_cell_hash_not_heading(self):
+        """A table cell containing ## is not treated as heading boundary."""
+        content = (
+            "## Config\n\n"
+            "| Key   | Value |\n"
+            "|-------|-------|\n"
+            "| ##opt | true  |\n"
+            "| debug | 1     |\n"
+        )
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 1
+        assert "##opt" in chunks[0].content
+
+    def test_tables_before_and_after_heading(self):
+        """Tables on both sides of a heading are in separate chunks."""
+        content = (
+            "| A | B |\n"
+            "|---|---|\n"
+            "| 1 | 2 |\n\n"
+            "## Mid\n\n"
+            "| C | D |\n"
+            "|---|---|\n"
+            "| 3 | 4 |\n"
+        )
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 2
+        assert "| A | B |" in chunks[0].content
+        assert "| C | D |" in chunks[1].content
+
+
 # ── Mock helpers ──────────────────────────────────────────────
 
 
