@@ -62,7 +62,7 @@ class Chunker:
 
         1. Describe any undecorated images via VLM.
         2. Replace ``[image_<sha8>]`` markers with descriptions.
-        3. Return a single chunk (splitting will be added in Task 2.1).
+        3. Split content by ``##`` / ``###`` headings.
         """
         images = parse_result.images
 
@@ -78,16 +78,84 @@ class Chunker:
 
         content = _IMAGE_MARKER_RE.sub(_replacer, content)
 
-        return [
-            Chunk(
-                content=content,
-                source=source,
-                chunk_index=0,
-                metadata=parse_result.metadata.copy(),
+        # ── heading-aware splitting ────────────────────────
+        sections = self._split_by_headings(content)
+
+        chunks: list[Chunk] = []
+        for idx, (section_text, heading_path) in enumerate(sections):
+            chunks.append(
+                Chunk(
+                    content=section_text,
+                    source=source,
+                    chunk_index=idx,
+                    heading_path=heading_path,
+                    metadata=parse_result.metadata.copy(),
+                )
             )
-        ]
+
+        return chunks
 
     # ── Internals ─────────────────────────────────────────────
+
+    @staticmethod
+    def _split_by_headings(content: str) -> list[tuple[str, list[str]]]:
+        """Split *content* at ``##`` / ``###`` heading boundaries.
+
+        Returns ``[(section_text, heading_path), ...]`` where
+        *heading_path* is the list of ancestor heading titles (empty
+        for content before the first heading).
+        """
+        # Regexes matching markdown headings (atx-style).
+        H2_RE = re.compile(r"^## (?!##)(.+)$")
+        H3_RE = re.compile(r"^### (?!##)(.+)$")
+
+        lines = content.split("\n")
+        sections: list[list[str]] = []
+        current_lines: list[str] = []
+        in_code_block: bool = False
+        code_fence: str | None = None  # the fence string that opened the block
+
+        def _flush():
+            if current_lines:
+                sections.append(current_lines[:])  # copy, don't alias
+                current_lines.clear()
+
+        for line in lines:
+            # ── fenced code block tracking ────────────────
+            # Opening fence: at least 3 backticks or tildes
+            fence_match = re.match(r"^(```+|~~~+)\s*$", line)
+            if fence_match:
+                fence = fence_match.group(1)
+                if not in_code_block:
+                    in_code_block = True
+                    code_fence = fence
+                    current_lines.append(line)
+                    continue
+                # Closing fence: same type, at least as long as opening
+                if fence[0] == code_fence[0] and len(fence) >= len(code_fence):
+                    in_code_block = False
+                    code_fence = None
+                current_lines.append(line)
+                continue
+
+            # ── heading check (only outside code blocks) ──
+            if not in_code_block:
+                h2_match = H2_RE.match(line)
+                h3_match = H3_RE.match(line) if not h2_match else None
+                if h2_match or h3_match:
+                    _flush()  # start new section
+
+            current_lines.append(line)
+
+        _flush()
+
+        # Combine lines back into text sections, strip trailing whitespace
+        result: list[tuple[str, list[str]]] = []
+        for sec_lines in sections:
+            text = "\n".join(sec_lines).rstrip()
+            result.append((text, []))
+
+        return result
 
     def _describe_images(self, images: list[dict]) -> dict[str, str]:
         """Return ``{sha8: description}`` map, calling VLM once per unique sha256.

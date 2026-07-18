@@ -85,7 +85,7 @@ class DocumentConverter(BaseParser):
                     xref = img[0]
                     pix = pymupdf.Pixmap(doc, xref)
                     # CMYK → RGB for PNG output
-                    if pix.n > 4:
+                    if pix.n - (pix.alpha or 0) > 3:
                         pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
                     png_bytes = pix.tobytes("png")
 

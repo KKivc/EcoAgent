@@ -4,6 +4,8 @@ Note: full heading-aware chunking will be added in Task 2.1.
 This slice focuses on VLM description injection into content.
 """
 
+from __future__ import annotations
+
 import hashlib
 import os
 import struct
@@ -274,6 +276,91 @@ class TestChunkerVLM:
         chunks = chunker.chunk(result, source="test.pdf")
 
         assert chunks[0].content == "A IMG1 B IMG2 C"
+
+
+# ── Heading-aware splitting (Task 2.1) ────────────────────────
+
+
+class TestChunkerHeadingSplit:
+    """Heading-aware splitting — headings create chunk boundaries."""
+
+    def test_no_headings_returns_single_chunk(self):
+        """No ## or ### headings → single chunk with full content."""
+        result = ParseResult(
+            content="Just some plain text.\n\nNo headings here.\n\nJust paragraphs.",
+            tables=[],
+            images=[],
+            metadata={},
+        )
+        chunker = Chunker()
+        chunks = chunker.chunk(result, source="test.md")
+        assert len(chunks) == 1
+        assert "Just some plain text." in chunks[0].content
+
+    def test_split_at_h2_headings(self):
+        """Each ## heading starts a new chunk."""
+        content = "## First\n\nContent 1.\n\n## Second\n\nContent 2.\n\n## Third\n\nContent 3."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunker = Chunker()
+        chunks = chunker.chunk(result, source="test.md")
+        assert len(chunks) == 3
+        assert "Content 1." in chunks[0].content
+        assert "Content 2." in chunks[1].content
+        assert "Content 3." in chunks[2].content
+        # Each chunk includes its own heading
+        assert "First" in chunks[0].content
+        assert "Second" in chunks[1].content
+        assert "Third" in chunks[2].content
+
+    def test_h3_under_h2_also_splits(self):
+        """### headings also create chunk boundaries under a ## parent."""
+        content = "## Section\n\nIntro.\n\n### Sub\n\nDetail.\n\n### Sub2\n\nMore."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunker = Chunker()
+        chunks = chunker.chunk(result, source="test.md")
+        assert len(chunks) == 3  # intro + sub + sub2
+
+    def test_content_before_first_heading(self):
+        """Content before any ##/### heading gets its own chunk."""
+        content = "Preamble text.\n\n## Section 1\n\nBody."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunker = Chunker()
+        chunks = chunker.chunk(result, source="test.md")
+        assert len(chunks) == 2
+        assert "Preamble text." in chunks[0].content
+        assert "Section 1" in chunks[1].content
+
+    def test_code_block_hash_not_treated_as_heading(self):
+        """# inside fenced code block is NOT treated as a heading."""
+        content = (
+            "## Real Heading\n\nText.\n\n```\n"
+            "# this is a comment in code\n"
+            "## also not a heading\n"
+            "```\n\n## Next Heading\n\nMore text."
+        )
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunker = Chunker()
+        chunks = chunker.chunk(result, source="test.md")
+        assert len(chunks) == 2
+        assert "Real Heading" in chunks[0].content
+        assert "Next Heading" in chunks[1].content
+        assert "comment in code" in chunks[0].content
+
+    def test_tilde_fenced_code_block_protected(self):
+        """~~~ fenced code blocks also protect # signs."""
+        content = "## Header\n\nText\n\n~~~\n# not a heading\n~~~\n\n## Header2\n\nText2"
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunker = Chunker()
+        chunks = chunker.chunk(result, source="test.md")
+        assert len(chunks) == 2
+
+    def test_chunk_indices_sequential(self):
+        """Chunk indices are 0, 1, 2, ..."""
+        content = "## A\n\nA.\n\n## B\n\nB.\n\n## C\n\nC."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunker = Chunker()
+        chunks = chunker.chunk(result, source="test.md")
+        assert [c.chunk_index for c in chunks] == [0, 1, 2]
 
 
 # ── Mock helpers ──────────────────────────────────────────────

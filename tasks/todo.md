@@ -64,7 +64,14 @@ Plan-01 目标：搭建 RAG 基础设施，实现上传文档 → 解析 → 切
     - 代码块内的 `#` 不被误识别为标题
     - 表格整体保持在一个 Chunk 内
     - 无标题文档兜底：段落 → 句子
-    - max_chunk_size=2000 tokens, overlap=100 tokens（仅大块兜底时）
+    - max_chunk_size=1000 tokens, overlap=200 tokens（仅大块兜底时）
+    - **图片标记处理**：`[image_{sha256[:8]}]` 标记目前全部追加在
+      content 末尾，不反映图片在原文位置。Chunker 需要：
+      1. 检测 `[image_*]` 并将其保留在所在 Chunk 内
+      2. 当前无法精确定位图片归属段落——先保持标记在 Chunk content
+         末尾，VLM 注入描述时替换标记文本
+      3. 若后续 MarkItDown 在 content 中保留 `[image]` 位置标记，
+         则改为按位置注入
   - Verify: `uv run pytest tests/test_chunker.py -x -v` 通过
   - Files: `ecoagent/rag/chunker.py`（新）, `tests/test_chunker.py`（新）
 
