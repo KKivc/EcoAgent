@@ -525,6 +525,56 @@ class TestChunkerFallback:
         assert chunks[1].heading_path == ["Section"]
 
 
+class TestChunkerMaxSize:
+    """max_chunk_size enforcement with overlap."""
+
+    def test_small_chunk_untouched(self):
+        """Chunk under max_chunk_size → returned as-is."""
+        content = "## Small\n\nTiny content."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        # Use tiny max_chunk_size to verify parameter works
+        chunks = Chunker(max_chunk_size=5000).chunk(result, source="test.md")
+        assert len(chunks) == 1
+        assert "Tiny content." in chunks[0].content
+
+    def test_oversized_chunk_split(self):
+        """Chunk exceeding max_chunk_size → split into pieces."""
+        # 200+ chars (≈100+ tokens at 2:1) should be split by small limit
+        content = (
+            "## Big Section\n\n"
+            + "This is a long paragraph that should be split. "
+            * 20  # ~400 chars ≈ 200 tokens
+        )
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker(max_chunk_size=50).chunk(result, source="test.md")
+        assert len(chunks) >= 2
+        assert all(isinstance(c.content, str) for c in chunks)
+
+    def test_oversized_no_headings_fallback(self):
+        """Fallback paragraph split also respects max_chunk_size."""
+        # Single giant paragraph with no headings
+        sentence = "This is a long sentence that exceeds the token limit. "
+        content = sentence * 30  # ~1500 chars ≈ 750 tokens
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker(max_chunk_size=100).chunk(result, source="test.md")
+        assert len(chunks) >= 2
+
+    def test_chunk_metadata_has_token_count(self):
+        """Each chunk metadata includes 'tokens' key."""
+        content = "## Test\n\nSome content here for testing."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 1
+        assert "tokens" in chunks[0].metadata
+        assert isinstance(chunks[0].metadata["tokens"], int)
+        assert chunks[0].metadata["tokens"] > 0
+
+    def test_default_constants(self):
+        """Default max_chunk_size and overlap match spec."""
+        assert Chunker.DEFAULT_MAX_CHUNK_SIZE == 1000
+        assert Chunker.DEFAULT_OVERLAP == 200
+
+
 # ── Mock helpers ──────────────────────────────────────────────
 
 

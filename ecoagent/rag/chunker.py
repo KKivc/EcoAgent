@@ -50,10 +50,26 @@ class Chunker:
     Args:
         vlm_describer: Optional :class:`VLMDescriber` instance.  When
             omitted, image markers are left as-is (no description).
+        max_chunk_size: Maximum tokens per chunk.  Default 1000.
+        overlap: Tokens of overlap between adjacent chunks when a large
+            chunk must be re-split.  Only applies to oversized chunks
+            from the fallback splitter, not to heading-boundary chunks.
+            Default 200.
     """
 
-    def __init__(self, vlm_describer: VLMDescriber | None = None):
+    DEFAULT_MAX_CHUNK_SIZE: int = 1000
+    DEFAULT_OVERLAP: int = 200
+
+    def __init__(
+        self,
+        vlm_describer: VLMDescriber | None = None,
+        *,
+        max_chunk_size: int | None = None,
+        overlap: int | None = None,
+    ):
         self._vlm = vlm_describer
+        self.max_chunk_size = max_chunk_size or self.DEFAULT_MAX_CHUNK_SIZE
+        self.overlap = overlap or self.DEFAULT_OVERLAP
 
     # ── Public API ────────────────────────────────────────────
 
@@ -79,19 +95,25 @@ class Chunker:
         content = _IMAGE_MARKER_RE.sub(_replacer, content)
 
         # ── heading-aware splitting ────────────────────────
-        sections = self._split_by_headings(content)
+        raw_sections = self._split_by_headings(content)
 
         chunks: list[Chunk] = []
-        for idx, (section_text, heading_path) in enumerate(sections):
-            chunks.append(
-                Chunk(
-                    content=section_text,
-                    source=source,
-                    chunk_index=idx,
-                    heading_path=heading_path,
-                    metadata=parse_result.metadata.copy(),
+        chunk_idx = 0
+        for section_text, heading_path in raw_sections:
+            pieces = self._enforce_max_size(section_text)
+            for piece in pieces:
+                meta = parse_result.metadata.copy()
+                meta["tokens"] = self._count_tokens(piece)
+                chunks.append(
+                    Chunk(
+                        content=piece,
+                        source=source,
+                        chunk_index=chunk_idx,
+                        heading_path=list(heading_path),
+                        metadata=meta,
+                    )
                 )
-            )
+                chunk_idx += 1
 
         return chunks
 
@@ -178,6 +200,66 @@ class Chunker:
             ("\n".join(sec).rstrip() for sec in sections),
             section_paths,
         ))
+
+    @staticmethod
+    def _count_tokens(text: str) -> int:
+        """Rough token estimation: ~2 chars per token for mixed content."""
+        return max(1, len(text) // 2)
+
+    def _enforce_max_size(self, text: str) -> list[str]:
+        """Split *text* into pieces ≤ ``max_chunk_size`` if needed.
+
+        Applies ``overlap`` between adjacent pieces.  Returns ``[text]``
+        when the text is already under the limit.
+        """
+        if self._count_tokens(text) <= self.max_chunk_size:
+            return [text]
+
+        # Split by sentence boundaries: . ! ? 。！？ followed by space
+        sentences = re.split(r"(?<=[.!?。！？])\s+", text)
+        sentences = [s.strip() for s in sentences if s.strip()]
+
+        pieces: list[str] = []
+        current_piece: list[str] = []
+        current_token_count = 0
+
+        def _flush_piece():
+            nonlocal current_piece, current_token_count
+            if not current_piece:
+                return
+            piece_text = " ".join(current_piece)
+            pieces.append(piece_text)
+            # Overlap: keep trailing text for next piece
+            overlap_chars = min(self.overlap * 2, len(piece_text))
+            overlap_text = piece_text[-overlap_chars:]
+            # Don't start overlap mid-word
+            space_idx = overlap_text.find(" ")
+            if 0 < space_idx < len(overlap_text) - 1:
+                overlap_text = overlap_text[space_idx + 1 :]
+            current_piece = (
+                [overlap_text.strip()] if overlap_text.strip() else []
+            )
+            current_token_count = self._count_tokens(" ".join(current_piece))
+
+        for sentence in sentences:
+            sen_tokens = self._count_tokens(sentence)
+            if current_token_count + sen_tokens <= self.max_chunk_size:
+                current_piece.append(sentence)
+                current_token_count += sen_tokens
+            else:
+                if current_piece:
+                    _flush_piece()
+                # Lone oversized sentence → add as-is (fallback)
+                if sen_tokens <= self.max_chunk_size:
+                    current_piece = [sentence]
+                    current_token_count = sen_tokens
+                else:
+                    pieces.append(sentence)
+
+        if current_piece:
+            pieces.append(" ".join(current_piece))
+
+        return pieces
 
     def _describe_images(self, images: list[dict]) -> dict[str, str]:
         """Return ``{sha8: description}`` map, calling VLM once per unique sha256.
