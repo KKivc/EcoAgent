@@ -185,3 +185,92 @@ class TestAddDocuments:
         # Collection should not exist (never created)
         with pytest.raises(chromadb.errors.NotFoundError):
             client.get_collection("documents")
+
+
+# ── Slice 2: query ─────────────────────────────────────
+
+
+class TestQuery:
+    """query(query_text, top_k=5) 行为验证"""
+
+    def _store_with_data(self, client) -> VectorStore:
+        """Return a store with 3 pre-inserted chunks and the owning client."""
+        store = _make_store(enabled=True, client=client)
+        chunks = [
+            Chunk(content="退款政策：签收后7天内可申请退款", source="policy.txt", chunk_index=0),
+            Chunk(content="发货政策：下单后48小时内发货", source="policy.txt", chunk_index=1),
+            Chunk(content="商品A 是一款高性能无线鼠标", source="product.txt", chunk_index=0),
+        ]
+        store.add_documents(chunks)
+        return store
+
+    def test_query_returns_list_of_dicts(self):
+        """query 返回 list[dict]"""
+        client = chromadb.EphemeralClient()
+        store = self._store_with_data(client)
+        results = store.query("退款")
+        assert isinstance(results, list)
+        assert len(results) > 0
+        assert all(isinstance(r, dict) for r in results)
+
+    def test_query_returns_correct_fields(self):
+        """返回结果包含 content / score / source / chunk_index / metadata"""
+        client = chromadb.EphemeralClient()
+        store = self._store_with_data(client)
+        results = store.query("退款")
+        for r in results:
+            assert "content" in r
+            assert "score" in r
+            assert "source" in r
+            assert "chunk_index" in r
+            assert "metadata" in r
+
+    def test_query_returns_content_and_metadata(self):
+        """返回的 content 和 metadata 来自写入时的数据"""
+        client = chromadb.EphemeralClient()
+        store = self._store_with_data(client)
+        # Use top_k large enough to return all chunks (fake embedding has no
+        # semantic meaning, so we can't rely on ranking order)
+        results = store.query("无线鼠标", top_k=5)
+        assert len(results) == 3
+        sources = {r["source"] for r in results}
+        assert "policy.txt" in sources
+        assert "product.txt" in sources
+        # Metadata should be present
+        assert all(isinstance(r["metadata"], dict) for r in results)
+        # Each result has the expected fields
+        for r in results:
+            assert isinstance(r["content"], str)
+            assert isinstance(r["chunk_index"], int)
+
+    def test_query_respects_top_k(self):
+        """top_k 参数控制返回条数"""
+        client = chromadb.EphemeralClient()
+        store = self._store_with_data(client)
+        results_1 = store.query("政策", top_k=1)
+        assert len(results_1) == 1
+
+        results_3 = store.query("政策", top_k=3)
+        assert len(results_3) == 3
+
+    def test_query_returns_score_in_range(self):
+        """score 是 [0, 1] 范围内的 float"""
+        client = chromadb.EphemeralClient()
+        store = self._store_with_data(client)
+        results = store.query("退款")
+        for r in results:
+            assert isinstance(r["score"], float)
+            assert 0.0 <= r["score"] <= 1.0
+
+    def test_query_returns_empty_when_embedding_disabled(self):
+        """EmbeddingService disabled 时 query 返回空列表"""
+        store = _make_store(enabled=False)
+        results = store.query("退款")
+        assert results == []
+
+    def test_query_returns_empty_when_no_data(self):
+        """无数据时 query 返回空列表"""
+        client = chromadb.EphemeralClient()
+        store = _make_store(enabled=True, client=client)
+        results = store.query("退款")
+        assert results == []

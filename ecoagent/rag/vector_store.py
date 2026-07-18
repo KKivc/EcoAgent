@@ -107,10 +107,38 @@ class VectorStore:
         Returns:
             ``[{content, score, source, chunk_index, metadata}, ...]``
         """
-        # Slice 2: stub — no-op when embedding disabled, placeholder otherwise
-        _ = top_k
-        _ = query_text
-        return []
+        embedding = self._embedding_service.embed(query_text)
+        if not embedding:
+            return []
+
+        collection = self._get_collection()
+        results = collection.query(
+            query_embeddings=[embedding],
+            n_results=top_k,
+            include=["documents", "distances", "metadatas"],
+        )
+
+        # ChromaDB returns batch-of-queries structure:
+        #   ids[0], distances[0], metadatas[0], documents[0]
+        if not results["ids"] or not results["ids"][0]:
+            return []
+
+        formatted: list[dict] = []
+        for i in range(len(results["ids"][0])):
+            distance = results["distances"][0][i]
+            score = 1.0 / (1.0 + distance)  # L2 distance → [0, 1] score
+            meta = results["metadatas"][0][i] if results["metadatas"] else {}
+            formatted.append(
+                {
+                    "content": results["documents"][0][i],
+                    "score": score,
+                    "source": meta.get("source", ""),
+                    "chunk_index": meta.get("chunk_index", -1),
+                    "metadata": dict(meta),
+                }
+            )
+
+        return formatted
 
     def delete_document(self, source: str) -> None:
         """删除指定来源的所有 Chunk。
