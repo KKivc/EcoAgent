@@ -36,6 +36,22 @@ Plan-01 目标：搭建 RAG 基础设施，实现上传文档 → 解析 → 切
   - Verify: `uv run pytest tests/test_parser_markdown.py tests/test_parser_pdf.py tests/test_parser_docx.py -x -v` 全部通过
   - Files: 删除 `ecoagent/rag/parser/markdown_parser.py`, `pdf_parser.py`, `docx_parser.py`
 
+- [ ] Task 1.4: PDF 图片提取→本地缓存 + Chunker VLM 描述注入
+  - 背景: 当前 `_extract_images` 仅记录图片数量/页号占位（`description: ""`），
+    未经语义描述的图片在 embedding 阶段是噪声。此任务实现方案 B：
+    Parser 阶段将图片像素存为本地缓存，Chunker 阶段调用 VLM 生成描述并注入 Chunk。
+  - Acceptance:
+    - `_extract_images` 迭代 PDF **所有页面**（修复旧版 `doc[0]` bug），记录 1-based 页号
+    - Parser 阶段: 用 `pymupdf` 提取图片像素 → 保存到 `data/images/{sha256}.png`
+      （content hash 去重，同名文件不重复写入）
+    - Chunker 阶段: 对 ParseResult.images 中未描述的图片调用 Qwen-VL API
+      生成文本描述；注入到对应 Chunk.content（替换 `[image]` 占位符）
+    - Embedding 时图片区域携带语义，而非空串
+    - Qwen-VL API key 未配置时 graceful skip，记录警告
+  - Verify: `uv run pytest tests/test_parser_pdf.py -x -v` 通过 +
+    手动检查 `data/images/` 下生成 `.png` 文件
+  - Files: `ecoagent/rag/parser/converter.py`（改）, `ecoagent/rag/chunker.py`（新/改）
+
 ---
 
 ## Chunker

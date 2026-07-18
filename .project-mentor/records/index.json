@@ -1,0 +1,102 @@
+{
+  "records": [
+    {
+      "module": "ecoagent/infra/llm + ecoagent/tools",
+      "spec": "S01-S02",
+      "label": "LLM 抽象层 + 工具系统",
+      "file": "S01-S02-llm-tools.md",
+      "score": 3.5,
+      "grade": "B+",
+      "weaknesses": 3,
+      "date": "2026-07-09",
+      "last_review": "2026-07-17",
+      "review_count": 1,
+      "next_review": "2026-07-31"
+    },
+    {
+      "module": "ecoagent/infra/trace.py",
+      "spec": "S01",
+      "label": "Trace 系统",
+      "file": "S01-trace-system.md",
+      "score": 3.67,
+      "grade": "B",
+      "weaknesses": 2,
+      "date": "2026-07-11",
+      "next_review": "2026-07-18",
+      "review_count": 0
+    },
+    {
+      "module": "ecoagent/data",
+      "spec": "S04",
+      "label": "数据层",
+      "file": "S04-data-layer.md",
+      "score": 3.0,
+      "grade": "C+",
+      "weaknesses": 4,
+      "date": "2026-07-09",
+      "last_review": "2026-07-12",
+      "review_count": 1,
+      "next_review": "2026-07-18"
+    },
+    {
+      "module": "ecoagent/agent/__init__",
+      "spec": "S03",
+      "label": "Agent 引擎",
+      "file": "S03-agent-engine.md",
+      "score": 3.5,
+      "grade": "B",
+      "weaknesses": 2,
+      "date": "2026-07-11",
+      "next_review": "2026-07-18",
+      "review_count": 0
+    },
+    {
+      "module": "ecoagent/infra/prompt_manager.py",
+      "spec": "S01",
+      "label": "Prompt Manager",
+      "file": "S01-prompt-manager.md",
+      "score": 4.0,
+      "grade": "B+",
+      "weaknesses": 2,
+      "date": "2026-07-12",
+      "next_review": "2026-07-26",
+      "review_count": 0
+    },
+    {
+      "module": "ecoagent/infra/memory.py",
+      "spec": "S01",
+      "label": "Memory Manager",
+      "file": "S01-memory.md",
+      "score": 3.5,
+      "grade": "B",
+      "weaknesses": 2,
+      "date": "2026-07-12",
+      "next_review": "2026-07-19",
+      "review_count": 0
+    },
+    {
+      "module": "ecoagent/tools (base + registry + __init__)",
+      "spec": "S03",
+      "label": "工具系统（重构后）",
+      "file": "S03-tool-system.md",
+      "score": 3.33,
+      "grade": "B",
+      "weaknesses": 4,
+      "date": "2026-07-12",
+      "next_review": "2026-07-19",
+      "review_count": 0
+    },
+    {
+      "module": "ecoagent/rag/parser (converter + factory)",
+      "spec": "S00-parser",
+      "label": "Parser 替换 (Tasks 1.1-1.3)",
+      "file": "S03-parser-replacement.md",
+      "score": 3.5,
+      "grade": "B+",
+      "weaknesses": 4,
+      "date": "2026-07-17",
+      "review_count": 0,
+      "next_review": "2026-07-24"
+    }
+  ]
+}

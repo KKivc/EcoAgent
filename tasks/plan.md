@@ -1,116 +1,161 @@
-# EcoAgent — 实施计划
+# Plan: EcoAgent 实现路线图
 
-> 基于 Spec-00-Master，Phase 2（Plan）产物
+本文件按垂直切片拆分实现计划。每个 Plan 都能独立跑通一个用户可见的闭环。当前聚焦 Plan-01。
 
 ---
 
-## 依赖图
+## Plan-01：文档可入可查（核心 RAG）
+
+**目标**：搭建 RAG 基础设施，实现上传文档 → 解析 → 切分 → 向量化 → 检索的完整链路。
+
+**交付物**：
+- MarkItDown 统一文档解析器（替换三套旧 Parser）
+- 标题结构感知的 Chunker
+- EmbeddingService + ChromaDB VectorStore
+- KBRAG 管线：ingest_document + retrieve
+- 三种格式的解析测试回归通过
+
+**验收标准**：
+- `KBRAG.ingest("policy.md")` → 成功写入 ChromaDB
+- `KBRAG.retrieve("退货政策")` → 返回相关 Chunks
+- `uv run pytest tests/test_parser_*.py -x -v` 全部通过
+- ruff clean
+
+**范围边界**：
+- BM25 / Reranker 推迟到 Plan-02
+- Neo4j 知识图谱推迟到 Plan-02
+- 不做 Agent 集成（Plan-03）
+
+---
+
+## Plan-02：图谱增强检索
+
+**目标**：在向量检索基础上增加实体知识图谱和 BM25 混合检索。
+
+**交付物**：
+- Neo4j GraphStore（Docker Compose）
+- EntityExtractor（LLM 实体关系提取）
+- Retriever（向量 + BM25 + RRF + 可选 Reranker）
+- KBRAG 升级（集成图谱和混合检索）
+
+**验收标准**：
+- `KBRAG.retrieve("华为手机")` 同时返回文本段 + 实体关联
+- Neo4j 关闭时检索不崩溃
+- 混合检索结果与纯向量结果不同（排序更优）
+
+**范围边界**：
+- 不做 Agent 集成（Plan-03）
+- EntityExtractor schema 固定 5 实体 4 关系，不扩展
+
+---
+
+## Plan-03：Agent 用 RAG 回答
+
+**目标**：当前单 Agent 能基于知识库内容回答政策/权益类问题。
+
+**交付物**：
+- KBSearchTool 对接真实 KBRAG
+- Agent 集成 RAG 工具走通
+- 回归测试覆盖 RAG 场景
+
+**验收标准**：
+- Agent 回答"退货政策是什么"引用 RAG 结果
+- `uv run pytest tests/test_agent.py -x -v` 回归通过
+
+**范围边界**：
+- 不升级 Supervisor 模式（Plan-04）
+- 直接用当前单 Agent ReAct
+
+---
+
+## Plan-04：多步推理（Supervisor 升级）
+
+**目标**：从单 Agent 升级为 Supervisor 模式，支持多步推理 + Checkpoint 中断恢复。
+
+**交付物**：
+- AgentState 扩展
+- 三个 Worker Agent（Product / Order / Policy）
+- Supervisor Node（LLM 循环决策）
+- LangGraph Checkpoint（SQLite 持久化）
+- Graph 组装 + 兼容层
+
+**验收标准**：
+- "iPhone15 降价了能退差价吗" 4 轮多步推理走通
+- 同 session_id 第二次对话恢复历史
+- 超过 10 轮强制结束
+- 已有 Agent 测试回归通过
+
+**范围边界**：
+- 保留 CustomerServiceAgent 接口兼容
+- 不实现 API（Plan-05）
+
+---
+
+## Plan-05：API 化
+
+**目标**：所有功能通过 HTTP API 暴露。
+
+**交付物**：
+- FastAPI 骨架（main.py + schemas + CORS）
+- POST /api/agent/chat + GET /api/trace/{id}
+- POST /api/eval/run + GET /api/eval/metrics
+- POST /api/kb/upload + GET /api/kb/documents
+- GET /api/settings
+
+**验收标准**：
+- `curl POST /api/agent/chat -d '{"query":"你好"}'` 返回 200
+- `curl POST /api/kb/upload -F "file=@policy.md"` 返回 chunk_count > 0
+
+---
+
+## Plan-06：可视化（Streamlit UI）
+
+**目标**：完整 Web Demo 可操作。
+
+**交付物**：
+- Chat UI + Live Dissect（架构图动态高亮）
+- Trace Dashboard（Flamegraph + 步骤详情）
+- Metrics Dashboard（基础统计指标面板）
+- Knowledge Base 页面（上传/列表/检索）
+- Settings 页面
+
+**验收标准**：
+- 手动走通：上传文档 → 对话问 RAG 问题 → 看 Trace → 看指标面板
+
+---
+
+## Plan-07：打磨
+
+**目标**：项目可展示。
+
+**交付物**：
+- 4 个 ADR 文档
+- README（架构图 + 快速开始）
+- Demo GIF 录制
+- 全量测试 + ruff clean
+
+**验收标准**：
+- `uv run pytest && uv run ruff check .` 干净
+- GitHub README 预览正常
+
+---
+
+## 依赖关系
 
 ```
-Phase 1（基础设施 + Agent 核心 + API）
-┌─────────────────────────────────────────────────────┐
-│                                                     │
-│  S00 ──────────────────────────────────────────────┐│
-│  项目初始化                                         ││
-│  无前置依赖                                         ││
-│  ↓              ↓              ↓                    ││
-│  S01            S04            S05                  ││
-│  Infra层        数据层          RAG子系统            ││
-│  (LLM/Trace/    (SQLite模型/    (Parser/Chunker/    ││
-│   Memory/       Mock数据/       Embedding/          ││
-│   Prompt)       seed脚本)       VectorStore)        ││
-│  ↓              ↓              ↓                    ││
-│  S02 ───────────┤              │                    ││
-│  Tool Registry  │              │                    ││
-│  ↓              │              │                    ││
-│  S03 ←──────────┘              │                    ││
-│  Agent 图                      │                    ││
-│  (Router/TaskP/                │                    ││
-│   Dispatch/Resp)               │                    ││
-│  ↓                             │                    ││
-│  S03b                          │                    ││
-│  FastAPI API                   │                    ││
-│  (REST 层，暴露 Agent)          │                    ││
-│  ←─────────────────────────────┘                    ││
-└─────────────────────────────────────────────────────┘
-
-Phase 2（RAG + Agent 完善）
-┌─────────────────────────────────────────────────────┐
-│                                                     │
-│  S03b ───────────────────────┐ S05 ──────────┐     │
-│                              ▼               ▼     │
-│  S06 ◄────────────────────────────────────────┘    │
-│  Policy Agent + RAG 集成                            │
-│                                                     │
-│  S03b ───▶ S07（Product/Order Agent 完整工具链）    │
-│  S06 ───▶ S07  (依赖政策能力就绪)                    │
-│                                                     │
-│  S01 ───▶ S08（Memory Manager）                     │
-│  S04 ───▶ S08 (依赖用户数据结构就绪)                  │
-│                                                     │
-│  依赖关系：                                          │
-│  S06 需要 S03b(API) + S05(RAG)                      │
-│  S07 需要 S03b(API) + S06(Policy Agent)             │
-│  S08 需要 S01(Trace/Memory 接口) + S04(用户数据)     │
-└─────────────────────────────────────────────────────┘
-
-Phase 3（UI + 评估 + 打磨）
-┌─────────────────────────────────────────────────────┐
-│                                                     │
-│  S03b ──▶ S09（Chat UI + Live Dissect）             │
-│  S07 ───▶ S09                                       │
-│                                                     │
-│  S03b ──▶ S10（Trace Dashboard）                    │
-│                                                     │
-│  S07 ───▶ S11（架构对比集成进 Evaluation）            │
-│  S03b ──── S11                                       │
-│                                                     │
-│  S07 ───▶ S12（Agent Evaluator + Eval Panel）        │
-│  S08 ───▶ S12                                       │
-│                                                     │
-│  S03b ──▶ S13（Knowledge Base UI）                  │
-│  S06 ───▶ S13                                       │
-│                                                     │
-│  S01-S13 ▶ S14（ADR + README + Demo GIF + 打磨）     │
-└─────────────────────────────────────────────────────┘
+Plan-01 ──→ Plan-02 ──┐
+  │                     ├──→ Plan-05 ──→ Plan-06 ──→ Plan-07
+  └─────→ Plan-03 ──→ Plan-04 ──┘
 ```
 
----
-
-## 并行可能性
-
-| 阶段 | 可并行 | 说明 |
-|---|---|---|
-| Phase 1 | S01 ↔ S04 ↔ S05 可并行 | 三个方向独立，在 S03/S06 汇合 |
-| Phase 1 | S01 → S02 → S03 → S03b 串行 | Agent 核心链 + API，必须顺序 |
-| Phase 2 | S06、S07、S08 三者独立可并行 | 汇合点在 Phase 3 |
-| Phase 3 | S09、S10、S11、S12、S13 全部独立可并行 | 各自依赖就绪后独立开发 |
-| Phase 3 | S14 靠最后 | 所有模块到位后才能写 README 和 GIF |
+- Plan-02 依赖 Plan-01（KBRAG 基础管线）
+- Plan-03 依赖 Plan-01 即可启动（不需要 Plan-02 的图检索）
+- Plan-04 依赖 Plan-03：Supervisor 调度 PolicyAgent 需要 RAG
+- Plan-05 依赖 Plan-04 + Plan-02：API 需要 Supervisor 和完整 RAG
+- Plan-06 依赖 Plan-05：UI 消费 API
 
 ---
 
-## 风险和缓解
+## 当前聚焦
 
-| 风险 | 概率 | 影响 | 缓解 |
-|---|---|---|---|
-| LangGraph 动态分发逻辑复杂 | 中 | 高 | 先做固定路由（router → 固定 agent），再升级为动态 |
-| FastAPI 跨域问题/Streamlit SSE 限制 | 低 | 中 | Streamlit 用 requests 调用 FastAPI，同域部署 |
-| LLM-as-Judge 打分没区分度 | 中 | 中 | 先小样本测试，调整 eval prompt |
-| Redis 在 Windows 上不好装 | 中 | 低 | fakeredis 兜底，用户无感 |
-| uv 某些 windows 依赖编译失败 | 低 | 低 | 退回 pip 或找 wheel 版本 |
-
----
-
-## 验证检查点
-
-| 检查点 | 时机 | 验证内容 |
-|---|---|---|
-| CP1 | S00 完成 | `uv sync && uv run pytest -x -v && uv run ruff check .` |
-| CP2 | S03 完成 | Agent 端到端可跑（至少 router → dispatch → response 走通） |
-| CP2b | S03b 完成 | `curl /api/agent/chat` 返回 Agent 回答 |
-| CP3 | S05 完成 | pdf/word/markdown 三格式解析 + 检索可用 |
-| CP4 | S07 完成 | 三种 Agent 完整工具链走通 |
-| CP5 | S08 完成 | 短期记忆 + 长期记忆均生效 |
-| CP6 | S10 完成 | Trace Dashboard 可见 |
-| CP7 | S12 完成 | Evaluator 出指标 |
-| CP8 | S14 完成 | 全项目可展示 |
+正在执行 **Plan-01**。详细任务见 `tasks/todo.md`。
