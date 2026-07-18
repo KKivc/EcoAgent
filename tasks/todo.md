@@ -36,7 +36,7 @@ Plan-01 目标：搭建 RAG 基础设施，实现上传文档 → 解析 → 切
   - Verify: `uv run pytest tests/test_parser_markdown.py tests/test_parser_pdf.py tests/test_parser_docx.py -x -v` 全部通过
   - Files: 删除 `ecoagent/rag/parser/markdown_parser.py`, `pdf_parser.py`, `docx_parser.py`
 
-- [ ] Task 1.4: PDF 图片提取→本地缓存 + Chunker VLM 描述注入
+- [x] Task 1.4: PDF 图片提取→本地缓存 + Chunker VLM 描述注入
   - 背景: 当前 `_extract_images` 仅记录图片数量/页号占位（`description: ""`），
     未经语义描述的图片在 embedding 阶段是噪声。此任务实现方案 B：
     Parser 阶段将图片像素存为本地缓存，Chunker 阶段调用 VLM 生成描述并注入 Chunk。
