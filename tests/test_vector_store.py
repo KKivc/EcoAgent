@@ -274,3 +274,121 @@ class TestQuery:
         store = _make_store(enabled=True, client=client)
         results = store.query("退款")
         assert results == []
+
+
+# ── Slice 3: delete_document + list_documents ─────────
+
+
+class TestDeleteDocument:
+    """delete_document(source) 行为验证"""
+
+    def test_delete_removes_source(self):
+        """删除后该 source 的文档不再可查"""
+        client = chromadb.EphemeralClient()
+        store = _make_store(enabled=True, client=client)
+        chunks = [
+            Chunk(content="内容A", source="a.txt", chunk_index=0),
+            Chunk(content="内容B", source="b.txt", chunk_index=0),
+        ]
+        store.add_documents(chunks)
+        assert len(store.query("内容", top_k=5)) == 2
+
+        store.delete_document("a.txt")
+
+        results = store.query("内容", top_k=5)
+        sources = {r["source"] for r in results}
+        assert "a.txt" not in sources
+        assert "b.txt" in sources
+
+    def test_delete_nonexistent_source(self):
+        """删除不存在的 source 不报错"""
+        client = chromadb.EphemeralClient()
+        store = _make_store(enabled=True, client=client)
+        # Should not raise
+        store.delete_document("nonexistent.txt")
+
+    def test_delete_multiple_chunks_same_source(self):
+        """删除 source 时删除该源的所有 chunk"""
+        client = chromadb.EphemeralClient()
+        store = _make_store(enabled=True, client=client)
+        chunks = [
+            Chunk(content="政策A", source="policy.txt", chunk_index=0),
+            Chunk(content="政策B", source="policy.txt", chunk_index=1),
+            Chunk(content="商品A", source="product.txt", chunk_index=0),
+        ]
+        store.add_documents(chunks)
+        assert len(store.query("", top_k=5)) == 3
+
+        store.delete_document("policy.txt")
+
+        results = store.query("", top_k=5)
+        assert len(results) == 1
+        assert results[0]["source"] == "product.txt"
+
+    def test_delete_also_works_when_embedding_disabled(self):
+        """Embedding disabled 不影响 delete（metadata 操作）"""
+        client = chromadb.EphemeralClient()
+        # First, add data with enabled embedding
+        store_enabled = _make_store(enabled=True, client=client)
+        store_enabled.add_documents([
+            Chunk(content="数据", source="x.txt", chunk_index=0),
+        ])
+
+        # Then delete with disabled embedding — still works (no embedding needed)
+        store_disabled = _make_store(enabled=False, client=client)
+        store_disabled.delete_document("x.txt")
+
+        # Verify deletion via enabled store
+        results = store_enabled.query("数据", top_k=5)
+        assert len(results) == 0
+
+
+class TestListDocuments:
+    """list_documents() 行为验证"""
+
+    def test_list_returns_sources(self):
+        """返回所有已索引的文档来源"""
+        client = chromadb.EphemeralClient()
+        store = _make_store(enabled=True, client=client)
+        chunks = [
+            Chunk(content="内容A", source="a.txt", chunk_index=0),
+            Chunk(content="内容B", source="b.txt", chunk_index=0),
+            Chunk(content="内容C", source="a.txt", chunk_index=1),
+        ]
+        store.add_documents(chunks)
+
+        sources = store.list_documents()
+        assert isinstance(sources, list)
+        assert all(isinstance(s, str) for s in sources)
+        assert set(sources) == {"a.txt", "b.txt"}
+
+    def test_list_returns_sorted(self):
+        """返回列表按字母序排序"""
+        client = chromadb.EphemeralClient()
+        store = _make_store(enabled=True, client=client)
+        store.add_documents([
+            Chunk(content="Z内容", source="z.txt", chunk_index=0),
+            Chunk(content="A内容", source="a.txt", chunk_index=0),
+        ])
+
+        sources = store.list_documents()
+        assert sources == ["a.txt", "z.txt"]
+
+    def test_list_empty_when_no_data(self):
+        """无数据时返回空列表"""
+        client = chromadb.EphemeralClient()
+        store = _make_store(enabled=True, client=client)
+        assert store.list_documents() == []
+
+    def test_list_after_delete(self):
+        """删除后 list 不再包含该 source"""
+        client = chromadb.EphemeralClient()
+        store = _make_store(enabled=True, client=client)
+        store.add_documents([
+            Chunk(content="A", source="a.txt", chunk_index=0),
+            Chunk(content="B", source="b.txt", chunk_index=0),
+        ])
+        store.delete_document("a.txt")
+
+        sources = store.list_documents()
+        assert sources == ["b.txt"]

@@ -146,8 +146,8 @@ class VectorStore:
         Args:
             source: 文档来源文件名。
         """
-        # Slice 3: stub — no-op
-        _ = source
+        collection = self._get_collection()
+        collection.delete(where={"source": source})
 
     def list_documents(self) -> list[str]:
         """列出所有已索引的文档来源。
@@ -155,8 +155,14 @@ class VectorStore:
         Returns:
             来源文件名列表，按字母序排序。
         """
-        # Slice 3: stub — returns empty list
-        return []
+        collection = self._get_collection()
+        all_items = collection.get(include=["metadatas"])
+        sources: set[str] = set()
+        if all_items and all_items.get("metadatas"):
+            for m in all_items["metadatas"]:
+                if m and "source" in m:
+                    sources.add(m["source"])
+        return sorted(sources)
 
     # ── Internals ─────────────────────────────────────────────
 
