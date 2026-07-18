@@ -106,23 +106,27 @@ class Chunker:
         for content before the first heading).
         """
         # Regexes matching markdown headings (atx-style).
+        # Capture the title text after the heading marker.
         H2_RE = re.compile(r"^## (?!##)(.+)$")
         H3_RE = re.compile(r"^### (?!##)(.+)$")
 
         lines = content.split("\n")
-        sections: list[list[str]] = []
+        sections: list[list[str]] = []       # list of line-collections
+        section_paths: list[list[str]] = []  # heading_path for each section
         current_lines: list[str] = []
+        current_path: list[str] = []
+        last_h2_title: str | None = None
         in_code_block: bool = False
-        code_fence: str | None = None  # the fence string that opened the block
+        code_fence: str | None = None
 
         def _flush():
             if current_lines:
-                sections.append(current_lines[:])  # copy, don't alias
+                sections.append(current_lines[:])
+                section_paths.append(list(current_path))
                 current_lines.clear()
 
         for line in lines:
             # ── fenced code block tracking ────────────────
-            # Opening fence: at least 3 backticks or tildes
             fence_match = re.match(r"^(```+|~~~+)\s*$", line)
             if fence_match:
                 fence = fence_match.group(1)
@@ -131,7 +135,6 @@ class Chunker:
                     code_fence = fence
                     current_lines.append(line)
                     continue
-                # Closing fence: same type, at least as long as opening
                 if fence[0] == code_fence[0] and len(fence) >= len(code_fence):
                     in_code_block = False
                     code_fence = None
@@ -142,20 +145,26 @@ class Chunker:
             if not in_code_block:
                 h2_match = H2_RE.match(line)
                 h3_match = H3_RE.match(line) if not h2_match else None
-                if h2_match or h3_match:
-                    _flush()  # start new section
+                if h2_match:
+                    _flush()
+                    title = h2_match.group(1).strip()
+                    last_h2_title = title
+                    current_path = [title]
+                elif h3_match:
+                    _flush()
+                    title = h3_match.group(1).strip()
+                    current_path = (
+                        [last_h2_title, title] if last_h2_title else [title]
+                    )
 
             current_lines.append(line)
 
         _flush()
 
-        # Combine lines back into text sections, strip trailing whitespace
-        result: list[tuple[str, list[str]]] = []
-        for sec_lines in sections:
-            text = "\n".join(sec_lines).rstrip()
-            result.append((text, []))
-
-        return result
+        return list(zip(
+            ("\n".join(sec).rstrip() for sec in sections),
+            section_paths,
+        ))
 
     def _describe_images(self, images: list[dict]) -> dict[str, str]:
         """Return ``{sha8: description}`` map, calling VLM once per unique sha256.

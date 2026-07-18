@@ -363,6 +363,76 @@ class TestChunkerHeadingSplit:
         assert [c.chunk_index for c in chunks] == [0, 1, 2]
 
 
+class TestChunkerHeadingPath:
+    """heading_path hierarchy tracking."""
+
+    def test_empty_path_before_first_heading(self):
+        """Content before any ## or ### → empty heading_path."""
+        content = "Preamble.\n\n## Section\n\nBody."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert chunks[0].heading_path == []
+
+    def test_h2_sets_single_element_path(self):
+        """## heading sets heading_path to [heading_title]."""
+        content = "Pre.\n\n## First Section\n\nBody.\n\n## Second Section\n\nMore."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 3
+        assert chunks[0].heading_path == []
+        assert chunks[1].heading_path == ["First Section"]
+        assert chunks[2].heading_path == ["Second Section"]
+
+    def test_h3_under_h2_extends_path(self):
+        """### under ## → heading_path = [h2_title, h3_title]."""
+        content = "## Parent\n\nIntro.\n\n### Child\n\nDetail."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 2
+        assert chunks[0].heading_path == ["Parent"]
+        assert chunks[1].heading_path == ["Parent", "Child"]
+
+    def test_h3_without_h2_parent(self):
+        """### without preceding ## → path just has the h3 title."""
+        content = "### Lone H3\n\nContent."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 1
+        assert chunks[0].heading_path == ["Lone H3"]
+
+    def test_new_h2_resets_stack(self):
+        """New ## resets the heading stack (previous h3 not carried over)."""
+        content = "## Section 1\n\nA.\n\n### Sub 1\n\nB.\n\n## Section 2\n\nC."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 3
+        assert chunks[0].heading_path == ["Section 1"]
+        assert chunks[1].heading_path == ["Section 1", "Sub 1"]
+        assert chunks[2].heading_path == ["Section 2"]
+
+    def test_multiple_h3_same_parent(self):
+        """Multiple ### under same ## → each has [parent, child]."""
+        content = "## Parent\n\nIntro.\n\n### A\n\nA body.\n\n### B\n\nB body."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 3
+        assert chunks[1].heading_path == ["Parent", "A"]
+        assert chunks[2].heading_path == ["Parent", "B"]
+
+    def test_heading_path_images_unaffected(self, image_cache):
+        """VLM description injection preserves heading_path."""
+        cache_dir, sha256_hex, img_path = image_cache
+        sha8 = sha256_hex[:8]
+        content = f"## Header\n\nText.\n\n[image_{sha8}]"
+        images = [
+            {"description": "A red square.", "page": 1, "sha256": sha256_hex, "path": img_path},
+        ]
+        result = ParseResult(content=content, tables=[], images=images, metadata={})
+        chunks = Chunker(_mock_describer("A red square.")).chunk(result, source="test.pdf")
+        assert len(chunks) == 1
+        assert chunks[0].heading_path == ["Header"]
+
+
 # ── Mock helpers ──────────────────────────────────────────────
 
 
