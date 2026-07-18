@@ -79,7 +79,7 @@ Plan-01 目标：搭建 RAG 基础设施，实现上传文档 → 解析 → 切
 
 ## Embedding + VectorStore
 
-- [ ] Task 3.1: 实现 EmbeddingService
+- [x] Task 3.1: 实现 EmbeddingService
   - Acceptance:
     - `embed(text)` → `list[float]`
     - `embed_batch(texts)` → `list[list[float]]`
@@ -136,4 +136,4 @@ Plan-01 目标：搭建 RAG 基础设施，实现上传文档 → 解析 → 切
 
 ## 当前状态
 
-未开始。等待用户确认后，从 Task 1.1 开始执行。
+Task 3.1 (EmbeddingService) 完成。等待 Task 3.2。
