@@ -91,31 +91,31 @@ Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索
 **Description:** 实现混合检索器，组合向量检索和 BM25 稀疏检索，RRF 融合 + Reranker 重排。
 
 **Acceptance criteria:**
-- [ ] `Retriever(vector_store, embedding_service, reranker_cfg=None)` 初始化
-- [ ] `add_chunks(chunks)` 传入 Chunk 列表，更新 BM25 索引
-- [ ] `retrieve(query, top_k=5)` 返回 `list[dict]`（同 VectorStore.query 格式）
-
-**检索流程：**
+- [x] `Retriever(vector_store, embedding_service, reranker_cfg=None)` 初始化
+- [x] `add_chunks(chunks)` 传入 Chunk 列表，更新 BM25 索引（jieba 分词）
+- [x] `retrieve(query, top_k=5)` 返回 `list[dict]`（同 VectorStore.query 格式）
+  - 内部管道：`VectorStore.query(query, top_k=10)` 作为召回池 → BM25 15 → RRF 25→15 → Rerank 15→5
+  - 纯向量模式（无 Retriever）时 `KBRAG.retrieve()` 直接调 `VectorStore.query(top_k=5)`，行为不变
 1. 向量检索：`vector_store.query(query, top_k=10)`
-2. BM25 检索：jieba 分词 + `BM25Okapi` 懒构建索引，返回 top 15
+2. BM25 检索：jieba 分词 + `BM25Plus` 懒构建索引，返回 top 15
 3. RRF 融合：`score = 1 / (60 + rank_vec) + 1 / (60 + rank_bm25)`，去重
 4. RRF 后取 top 15（删除最低分 10 条噪声）
 5. Reranker：httpx POST 到 `{reranker_base_url}/rerank`，`model=reranker_model`，精排 15→5
 6. 输出 top 5
 
-- [ ] BM25 索引首次查询时懒构建
-- [ ] `add_chunks` 后 BM25 索引自动失效，下次查询重建
-- [ ] Embedding API key 缺失时跳过向量检索（纯 BM25 → Rerank）
-- [ ] Reranker API key 缺失时跳过重排（RRF top 5 直接输出）
-- [ ] 所有组件 disabled 时返回 `[]`
-- [ ] BM25 中文使用 jieba 分词
+- [x] BM25 索引首次查询时懒构建
+- [x] `add_chunks` 后 BM25 索引自动失效，下次查询重建
+- [x] Embedding API key 缺失时跳过向量检索（纯 BM25 → Rerank）
+- [x] Reranker API key 缺失时跳过重排（RRF top 5 直接输出）
+- [x] 所有组件 disabled 时返回 `[]`
+- [x] BM25 中文使用 jieba 分词
 
 **Verification:**
-- [ ] `uv run pytest tests/test_retriever.py -x -v` 通过
+- [x] `uv run pytest tests/test_retriever.py -x -v` 通过
 
 **Dependencies:** None（可以独立于 Neo4j 开发测试）
 
-**Files likely touched:**
+**Files touched:**
 - `pyproject.toml` — `+ "rank-bm25>=0.2", "jieba>=0.42"`
 - `ecoagent/rag/retriever.py` — 新建
 - `ecoagent/rag/__init__.py` — `+ Retriever` 导出
@@ -128,7 +128,7 @@ Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索
 ### Checkpoint: After Tasks 2.1–2.3
 - [x] `uv run pytest tests/test_graph_store.py -x -v` 通过
 - [x] `uv run pytest tests/test_extractor.py -x -v` 通过
-- [ ] `uv run pytest tests/test_retriever.py -x -v` 通过
+- [x] `uv run pytest tests/test_retriever.py -x -v` 通过
 - [x] `uv run ruff check .` 0 errors
 
 ---
@@ -206,4 +206,5 @@ Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索
 
 - Task 2.1 ✅ (GraphStore + Docker + 配置已完成)
 - Task 2.2 ✅ (EntityExtractor 已实现)
-- Plan-02 其他任务待实现。
+- Task 2.3 ✅ (Retriever 已实现 — BM25 + 向量 + RRF + Reranker)
+- Task 2.4 (KBRAG 集成) 待实现

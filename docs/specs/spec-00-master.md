@@ -104,7 +104,7 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 | **Parser 重构** | converter.py (MarkItDown) + _table_utils.py | ✅ Task 1.2-1.3 完成，三套旧 Parser 已删除 |
 | **GraphStore** | ecoagent/rag/graph_store.py + docker-compose.yml | Neo4j 依赖 (Plan-02) |
 | **EntityExtractor** | ecoagent/rag/extractor.py | LLMClient + Chunker (Plan-02) |
-| **Retriever** | ecoagent/rag/retriever.py (BM25+向量+RRF+Rerank) | VectorStore + Embedding (Plan-02) |
+| **Retriever** | ecoagent/rag/retriever.py (BM25+向量+RRF+Rerank) ✅ Task 2.3 | VectorStore + Embedding (Plan-02) |
 | **KBRAG** | ecoagent/rag/kb_rag.py | 以上全部 (Plan-02) |
 | **Supervisor 升级** | ecoagent/agent/state.py + graph.py + supervisor.py + agents/ | 当前是单 Agent |
 | **Agent Checkpoint** | LangGraph MemorySaver (SQLite) | Agent 引擎 |
@@ -188,7 +188,7 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 │  │PromptManager │  │  RAG Pipeline (Plan-01 ✅)             │    │
 │  │✅ router.md  │  │  ✅ MarkItDown │ ✅ Chunker            │    │
 │  │✅ product.md │  │  ✅ Embedding  │ ✅ VectorStore        │    │
-│  │✅ order.md   │  │  ✅ KBRAG      │ ⬜ Retriever          │    │
+│  │✅ order.md   │  │  ✅ KBRAG      │ ✅ Retriever          │    │
 │  │✅ policy.md  │  │  ⬜ GraphStore                         │    │
 │  │✅ eval.md    │  └──────────────────────────────────────┘    │
 │  └──────────────┘                                              │
@@ -387,7 +387,7 @@ E:\EcoAgent\
 │   │   ├── vector_store.py      # ⬜
 │   │   ├── graph_store.py       # ⬜ Neo4j
 │   │   ├── extractor.py         # ⬜ 实体提取
-│   │   ├── retriever.py         # ⬜ 混合检索
+│   │   ├── retriever.py         # ✅ 混合检索 (Task 2.3)
 │   │   └── kb_rag.py            # ⬜ 管线
 │   │
 │   ├── infra/                   # ✅ 全部完成
