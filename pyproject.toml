@@ -19,6 +19,8 @@ dependencies = [
     "uvicorn>=0.34",
     "httpx>=0.28",
     "neo4j>=5.0",
+    "rank-bm25>=0.2",
+    "jieba>=0.42",
 ]
 
 [dependency-groups]
