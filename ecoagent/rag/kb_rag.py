@@ -76,7 +76,8 @@ class KBRAG:
             file_path: 文档路径。
 
         Returns:
-            ``{"filename": str, "chunk_count": int}``
+            ``{"filename": str, "chunk_count": int,
+              "entity_count": int, "relation_count": int}``
 
         Raises:
             FileNotFoundError: 文件不存在。
@@ -95,16 +96,80 @@ class KBRAG:
         # Step 3: Embed + Store
         count = self.vector_store.add_documents(chunks)
 
+        # Step 4: Entity extraction + graph store
+        entity_count = 0
+        relation_count = 0
+
+        if self.extractor is not None and getattr(self.extractor, "_enabled", False):
+            try:
+                import asyncio
+                import inspect
+
+                maybe_coro = self.extractor.extract(chunks)
+                if inspect.iscoroutine(maybe_coro):
+                    entities, relations = asyncio.run(maybe_coro)
+                else:
+                    entities, relations = maybe_coro
+            except Exception:
+                logger.warning("Entity extraction failed during ingest", exc_info=True)
+                entities, relations = [], []
+
+            # Write entities/relations to graph store
+            if self.graph_store is not None:
+                ghost = self.graph_store
+                for ent in entities:
+                    try:
+                        ghost.upsert_entity(
+                            entity_type=ent["type"],
+                            name=ent["name"],
+                            properties=ent.get("properties"),
+                        )
+                    except Exception:
+                        logger.warning(
+                            "Failed to upsert entity %s/%s", ent["type"], ent["name"]
+                        )
+
+                for rel in relations:
+                    try:
+                        ghost.upsert_relation(
+                            subject_type=rel["subject_type"],
+                            subject_name=rel["subject_name"],
+                            relation_type=rel["type"],
+                            object_type=rel["object_type"],
+                            object_name=rel["object_name"],
+                            properties=rel.get("properties"),
+                        )
+                    except Exception:
+                        logger.warning(
+                            "Failed to upsert relation %s->%s",
+                            rel.get("subject_name", "?"),
+                            rel.get("object_name", "?"),
+                        )
+
+            entity_count = len(entities)
+            relation_count = len(relations)
+
+        # Step 5: Update retriever BM25 index
+        if self.retriever is not None:
+            try:
+                self.retriever.add_chunks(chunks)
+            except Exception:
+                logger.warning("Retriever.add_chunks failed during ingest", exc_info=True)
+
         logger.info(
-            "Ingested %s: %d chunks (%d stored)",
+            "Ingested %s: %d chunks (%d stored), %d entities, %d relations",
             source,
             len(chunks),
             count,
+            entity_count,
+            relation_count,
         )
 
         return {
             "filename": source,
             "chunk_count": count,
+            "entity_count": entity_count,
+            "relation_count": relation_count,
         }
 
     def retrieve(self, query: str, top_k: int = 5) -> str:

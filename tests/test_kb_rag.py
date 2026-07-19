@@ -389,3 +389,117 @@ class TestKBRAGOptionalComponents:
         assert hasattr(kb, "graph_store")
         assert hasattr(kb, "extractor")
         assert hasattr(kb, "retriever")
+
+
+# ── Slice 2: ingest_document with entity extraction + graph + BM25 ──
+
+
+class TestIngestWithGraph:
+    """ingest_document 集成实体提取和图谱存储"""
+
+    @pytest.fixture
+    def mock_extractor(self):
+        """Return a mock EntityExtractor that returns sample entities/relations."""
+        m = MagicMock()
+        m._enabled = True
+        entities = [
+            {"type": "Product", "name": "iPhone 15", "properties": {"price": 6999}},
+            {"type": "Category", "name": "手机", "properties": {}},
+        ]
+        relations = [
+            {
+                "subject_type": "Product",
+                "subject_name": "iPhone 15",
+                "type": "BELONGS_TO",
+                "object_type": "Category",
+                "object_name": "手机",
+            }
+        ]
+        m.extract.return_value = (entities, relations)
+        return m
+
+    @pytest.fixture
+    def kb_with_graph(self, mock_extractor):
+        """Return a KBRAG instance with mocked graph components."""
+        client = chromadb.EphemeralClient()
+        store = _make_vector_store(enabled=True, client=client)
+        graph_store = MagicMock()
+        retriever = MagicMock()
+        return (
+            KBRAG(
+                converter=DocumentConverter(),
+                chunker=Chunker(),
+                vector_store=store,
+                graph_store=graph_store,
+                extractor=mock_extractor,
+                retriever=retriever,
+            ),
+            graph_store,
+            retriever,
+            mock_extractor,
+        )
+
+    def test_ingest_calls_extractor(self, kb_with_graph):
+        """ingest_document 调用 extractor.extract"""
+        kb, gs, rt, ex = kb_with_graph
+        result = kb.ingest_document("tests/fixtures/sample.md")
+        ex.extract.assert_called_once()
+        assert result["entity_count"] == 2
+        assert result["relation_count"] == 1
+
+    def test_ingest_calls_graph_store_upserts(self, kb_with_graph):
+        """extract 结果写入 graph_store"""
+        kb, gs, rt, ex = kb_with_graph
+        kb.ingest_document("tests/fixtures/sample.md")
+        assert gs.upsert_entity.call_count == 2
+        assert gs.upsert_relation.call_count == 1
+
+    def test_ingest_calls_retriever_add_chunks(self, kb_with_graph):
+        """ingest_document 调用 retriever.add_chunks"""
+        kb, gs, rt, ex = kb_with_graph
+        kb.ingest_document("tests/fixtures/sample.md")
+        rt.add_chunks.assert_called_once()
+
+    def test_ingest_return_includes_entity_relation_counts(self, kb_with_graph):
+        """返回 dict 包含 entity_count 和 relation_count"""
+        kb, gs, rt, ex = kb_with_graph
+        result = kb.ingest_document("tests/fixtures/sample.md")
+        assert "entity_count" in result
+        assert "relation_count" in result
+        assert result["entity_count"] == 2
+        assert result["relation_count"] == 1
+        assert "chunk_count" in result
+        assert "filename" in result
+
+    def test_ingest_without_extractor_skips_graph(self):
+        """没有 extractor 时 entity_count/relation_count 为 0"""
+        client = chromadb.EphemeralClient()
+        store = _make_vector_store(enabled=True, client=client)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        result = kb.ingest_document("tests/fixtures/sample.md")
+        assert result["entity_count"] == 0
+        assert result["relation_count"] == 0
+        assert result["chunk_count"] > 0
+
+    def test_ingest_without_retriever_still_works(self):
+        """没有 retriever 时 ingest 正常完成"""
+        ex = MagicMock()
+        ex._enabled = True
+        ex.extract.return_value = ([], [])
+        graph_store = MagicMock()
+        client = chromadb.EphemeralClient()
+        store = _make_vector_store(enabled=True, client=client)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+            graph_store=graph_store,
+            extractor=ex,
+        )
+        result = kb.ingest_document("tests/fixtures/sample.md")
+        assert "entity_count" in result
+        assert result["chunk_count"] > 0
