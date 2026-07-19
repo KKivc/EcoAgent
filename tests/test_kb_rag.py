@@ -229,3 +229,97 @@ class TestRetrieve:
         assert isinstance(result, str)
         # Should say "no results" or similar
         assert "无" in result or "no" in result.lower() or "没有" in result or len(result) > 0
+
+
+# ── Slice 3: Graceful degradation + edge cases ──────────
+
+
+class TestGracefulDegradation:
+    """EmbeddingService disabled / empty file / graceful skip"""
+
+    def test_ingest_skip_when_embedding_disabled(self):
+        """Embedding disabled 时 ingest 正常返回，chunk_count 为 0"""
+        client = chromadb.EphemeralClient()
+        store = _make_vector_store(enabled=False, client=client)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+
+        result = kb.ingest_document("tests/fixtures/sample.md")
+
+        assert isinstance(result, dict)
+        assert result["filename"] == "sample.md"
+        assert result["chunk_count"] == 0
+
+    def test_ingest_skip_does_not_write_chromadb(self):
+        """Embedding disabled 时不写 ChromaDB"""
+        client = chromadb.EphemeralClient()
+        store = _make_vector_store(enabled=False, client=client)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        kb.ingest_document("tests/fixtures/sample.md")
+
+        # Collection should not exist (never created)
+        with pytest.raises(chromadb.errors.NotFoundError):
+            client.get_collection(VectorStore.COLLECTION_NAME)
+
+    def test_retrieve_skip_when_embedding_disabled(self):
+        """Embedding disabled 时 retrieve 返回无结果提示"""
+        store = _make_vector_store(enabled=False)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+
+        result = kb.retrieve("会员权益")
+        assert isinstance(result, str)
+        assert "未检索" in result or "无" in result
+
+    def test_ingest_empty_file_handled_gracefully(self):
+        """空文件不报错，正常返回 dict"""
+        import tempfile
+        import os
+
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".md", delete=False, encoding="utf-8"
+        ) as f:
+            f.write("")
+            empty_path = f.name
+
+        try:
+            store = _make_vector_store(enabled=True)
+            kb = KBRAG(
+                converter=DocumentConverter(),
+                chunker=Chunker(),
+                vector_store=store,
+            )
+            result = kb.ingest_document(empty_path)
+
+            assert isinstance(result, dict)
+            assert result["filename"].endswith(".md")
+            assert isinstance(result["chunk_count"], int)
+        finally:
+            os.unlink(empty_path)
+
+    def test_ingest_skip_logs_warning(self, caplog):
+        """Embedding disabled 时记录 warning 日志"""
+        caplog.set_level(logging.WARNING)
+        store = _make_vector_store(enabled=False)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        kb.ingest_document("tests/fixtures/sample.md")
+
+        # Should contain a warning about skipped embedding
+        assert any(
+            "skipped" in rec.message or "disabled" in rec.message
+            for rec in caplog.records
+        )
