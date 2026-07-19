@@ -173,7 +173,7 @@ class KBRAG:
         }
 
     def retrieve(self, query: str, top_k: int = 5) -> str:
-        """检索与查询语义匹配的文档块。
+        """检索与查询语义匹配的文档块，并展示关联实体。
 
         Args:
             query: 查询文本。
@@ -181,18 +181,58 @@ class KBRAG:
 
         Returns:
             格式化的检索结果文本，可用于 LLM 上下文。
+            当 graph_store 可用时，额外展示关联实体关系。
         """
-        results = self.vector_store.query(query, top_k=top_k)
+        # Step 1: 文本检索（优先 hybrid，fallback 向量）
+        if self.retriever is not None:
+            try:
+                results = self.retriever.hybrid(query, top_k=top_k)
+                source_label = "混合检索"
+            except Exception:
+                logger.warning("Hybrid retrieval failed, falling back to vector", exc_info=True)
+                results = self.vector_store.query(query, top_k=top_k)
+                source_label = "向量检索"
+        else:
+            results = self.vector_store.query(query, top_k=top_k)
+            source_label = "向量检索"
 
         if not results:
             return "未检索到相关结果。"
 
+        # Step 2: 格式化文本结果
         lines: list[str] = [f"检索到 {len(results)} 条相关结果：\n"]
 
         for i, r in enumerate(results, start=1):
             score = r.get("score", 0)
             source = r.get("source", "未知")
             content = r.get("content", "").strip()
-            lines.append(f"[{i}] {source} (匹配度: {score:.2f})\n    {content}\n")
+            lines.append(f"[{i}] {source} — {source_label} ({score:.4f})\n    {content}\n")
+
+        # Step 3: 查询实体关联关系
+        if self.graph_store is not None and getattr(self.graph_store, "_enabled", False):
+            try:
+                entities = self.graph_store.query_entities()
+                if entities:
+                    lines.append("\n关联实体：\n")
+                    seen: set[str] = set()
+                    for ent in entities[:20]:
+                        related = self.graph_store.query_related(
+                            ent["type"], ent["name"], depth=1,
+                        )
+                        for rel in related:
+                            key = (
+                                f"{rel['subject_name']}|"
+                                f"{rel['relation_type']}|"
+                                f"{rel['object_name']}"
+                            )
+                            if key not in seen:
+                                seen.add(key)
+                                lines.append(
+                                    f"- {rel['subject_type']}「{rel['subject_name']}」"
+                                    f"→ {rel['relation_type']} → "
+                                    f"{rel['object_type']}「{rel['object_name']}」\n"
+                                )
+            except Exception:
+                logger.warning("Failed to query entity relations", exc_info=True)
 
         return "\n".join(lines)

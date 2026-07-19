@@ -503,3 +503,108 @@ class TestIngestWithGraph:
         result = kb.ingest_document("tests/fixtures/sample.md")
         assert "entity_count" in result
         assert result["chunk_count"] > 0
+
+
+# ── Slice 3: retrieve with hybrid + entity relations ─────
+
+
+class TestRetrieveWithHybrid:
+    """retrieve(query, top_k) 使用 hybrid 检索并展示实体关联"""
+
+    def test_retrieve_uses_hybrid_when_retriever_available(self):
+        """retriever 存在时调用 retriever.hybrid"""
+        store = _make_vector_store(enabled=True)
+        retriever = MagicMock()
+        retriever.hybrid.return_value = [
+            {"content": "会员权益相关", "score": 0.9, "source": "sample.md",
+             "chunk_index": 0, "metadata": {}}
+        ]
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+            retriever=retriever,
+        )
+        result = kb.retrieve("会员权益")
+        retriever.hybrid.assert_called_once()
+        assert isinstance(result, str)
+        assert "检索到" in result
+
+    def test_retrieve_falls_back_to_vector_store(self):
+        """无 retriever 时使用 vector_store.query"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        kb.ingest_document("tests/fixtures/sample.md")
+        result = kb.retrieve("会员权益")
+        assert isinstance(result, str)
+        assert "检索到" in result
+
+    def test_retrieve_includes_entity_relations(self):
+        """graph_store 可用时输出包含关联实体"""
+        store = _make_vector_store(enabled=True)
+        # Pre-ingest so vector store has data
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        kb.ingest_document("tests/fixtures/sample.md")
+
+        graph_store = MagicMock()
+        graph_store._enabled = True
+        graph_store.query_entities.return_value = [
+            {"id": 1, "type": "Product", "name": "iPhone 15", "properties": {}}
+        ]
+        graph_store.query_related.return_value = [
+            {
+                "subject_type": "Product", "subject_name": "iPhone 15",
+                "relation_type": "BELONGS_TO",
+                "object_type": "Category", "object_name": "手机",
+                "properties": {},
+            }
+        ]
+
+        kb2 = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+            graph_store=graph_store,
+        )
+        result = kb2.retrieve("会员权益")
+        assert "关联实体" in result
+        assert "iPhone 15" in result
+        assert "手机" in result
+
+    def test_retrieve_without_graph_store(self):
+        """无 graph_store 时 retrieve 正常返回文本结果"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        kb.ingest_document("tests/fixtures/sample.md")
+        result = kb.retrieve("会员权益")
+        assert isinstance(result, str)
+        # Should NOT contain entity section
+        assert "关联实体" not in result
+
+    def test_retrieve_no_results_with_optional_components(self):
+        """无可选组件时返回无结果提示"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+            graph_store=MagicMock(),
+            retriever=MagicMock(),
+            extractor=MagicMock(),
+        )
+        kb.retriever.hybrid.return_value = []
+        result = kb.retrieve("不存在的查询")
+        assert isinstance(result, str)
+        assert "未检索到相关结果" in result
