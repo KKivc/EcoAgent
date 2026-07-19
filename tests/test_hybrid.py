@@ -537,10 +537,15 @@ class TestRerankerResponseParsing:
         import httpx
 
         retriever = self._make_reranker_retriever()
-        input_results = [{"content": "doc", "score": 0.9, "source": "a.md", "chunk_index": i} for i in range(3)]
+        input_results = [
+            {"content": "doc", "score": 0.9, "source": "a.md", "chunk_index": i} for i in range(3)
+        ]
         mock_resp = MagicMock(spec=httpx.Response)
         mock_resp.json.return_value = {
-            "results": [{"index": 0, "relevance_score": 0.95}, {"index": 1, "relevance_score": 0.85}]
+            "results": [
+                {"index": 0, "relevance_score": 0.95},
+                {"index": 1, "relevance_score": 0.85},
+            ]
         }
         with patch("httpx.post", return_value=mock_resp):
             reranked = retriever._rerank("q", input_results, top_k=3)

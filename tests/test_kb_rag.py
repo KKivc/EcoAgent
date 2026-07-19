@@ -516,8 +516,13 @@ class TestRetrieveWithHybrid:
         store = _make_vector_store(enabled=True)
         retriever = MagicMock()
         retriever.hybrid.return_value = [
-            {"content": "会员权益相关", "score": 0.9, "source": "sample.md",
-             "chunk_index": 0, "metadata": {}}
+            {
+                "content": "会员权益相关",
+                "score": 0.9,
+                "source": "sample.md",
+                "chunk_index": 0,
+                "metadata": {},
+            }
         ]
         kb = KBRAG(
             converter=DocumentConverter(),
@@ -561,9 +566,11 @@ class TestRetrieveWithHybrid:
         ]
         graph_store.query_related.return_value = [
             {
-                "subject_type": "Product", "subject_name": "iPhone 15",
+                "subject_type": "Product",
+                "subject_name": "iPhone 15",
                 "relation_type": "BELONGS_TO",
-                "object_type": "Category", "object_name": "手机",
+                "object_type": "Category",
+                "object_name": "手机",
                 "properties": {},
             }
         ]
@@ -608,3 +615,106 @@ class TestRetrieveWithHybrid:
         result = kb.retrieve("不存在的查询")
         assert isinstance(result, str)
         assert "未检索到相关结果" in result
+
+
+# ── Slice 4: Graceful degradation + backward compat ─────
+
+
+class TestGracefulDegradationWithGraph:
+    """Neo4j/Extractor 不可用时 graceful degradation"""
+
+    def test_ingest_graph_store_disabled_vector_store_works(self):
+        """graph_store disabled 时向量存储不受影响"""
+        store = _make_vector_store(enabled=True)
+
+        # Simulate a disabled graph store (like when Neo4j is not available)
+        disabled_graph = MagicMock()
+        disabled_graph._enabled = False
+
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+            graph_store=disabled_graph,
+        )
+        result = kb.ingest_document("tests/fixtures/sample.md")
+
+        assert result["chunk_count"] > 0
+        docs = store.list_documents()
+        assert "sample.md" in docs
+
+    def test_ingest_all_components_disabled_backward_compat(self):
+        """所有可选组件 None，行为与 Plan-01 一致"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+            # graph_store=None, extractor=None, retriever=None (defaults)
+        )
+        result = kb.ingest_document("tests/fixtures/sample.md")
+
+        # Plan-01 fields still present
+        assert "filename" in result
+        assert "chunk_count" in result
+        assert result["filename"] == "sample.md"
+        assert result["chunk_count"] > 0
+        assert "entity_count" in result
+        assert "relation_count" in result
+
+    def test_retrieve_all_components_disabled_backward_compat(self):
+        """所有可选组件 None，retrieve 行为与 Plan-01 一致"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        kb.ingest_document("tests/fixtures/sample.md")
+
+        result = kb.retrieve("会员权益")
+        assert isinstance(result, str)
+        assert "检索到" in result or "未检索到" in result
+        # Plan-01 format: no "混合检索" label (uses "向量检索")
+        assert "向量检索" in result
+
+    def test_ingest_extractor_disabled_vector_store_works(self):
+        """extractor disabled 时向量存储不受影响"""
+        store = _make_vector_store(enabled=True)
+        disable_extractor = MagicMock()
+        disable_extractor._enabled = False
+
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+            extractor=disable_extractor,
+        )
+        result = kb.ingest_document("tests/fixtures/sample.md")
+
+        assert result["chunk_count"] > 0
+        assert result["entity_count"] == 0
+        assert result["relation_count"] == 0
+
+    def test_hybrid_mixed_retriever_only(self):
+        """只有 retriever 没有 graph_store，retrieve 使用 hybrid 但不显示实体"""
+        store = _make_vector_store(enabled=True)
+        retriever = MagicMock()
+        retriever.hybrid.return_value = [
+            {
+                "content": "会员权益相关",
+                "score": 0.9,
+                "source": "sample.md",
+                "chunk_index": 0,
+                "metadata": {},
+            }
+        ]
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+            retriever=retriever,
+        )
+        result = kb.retrieve("会员权益")
+        assert "混合检索" in result
+        assert "关联实体" not in result

@@ -125,9 +125,7 @@ class KBRAG:
                             properties=ent.get("properties"),
                         )
                     except Exception:
-                        logger.warning(
-                            "Failed to upsert entity %s/%s", ent["type"], ent["name"]
-                        )
+                        logger.warning("Failed to upsert entity %s/%s", ent["type"], ent["name"])
 
                 for rel in relations:
                     try:
@@ -217,13 +215,13 @@ class KBRAG:
                     seen: set[str] = set()
                     for ent in entities[:20]:
                         related = self.graph_store.query_related(
-                            ent["type"], ent["name"], depth=1,
+                            ent["type"],
+                            ent["name"],
+                            depth=1,
                         )
                         for rel in related:
                             key = (
-                                f"{rel['subject_name']}|"
-                                f"{rel['relation_type']}|"
-                                f"{rel['object_name']}"
+                                f"{rel['subject_name']}|{rel['relation_type']}|{rel['object_name']}"
                             )
                             if key not in seen:
                                 seen.add(key)
