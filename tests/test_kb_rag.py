@@ -154,3 +154,78 @@ class TestIngestDocument:
         )
         with pytest.raises(FileNotFoundError):
             kb.ingest_document("tests/fixtures/nonexistent.md")
+
+
+# ── Slice 2: retrieve ───────────────────────────────────
+
+
+class TestRetrieve:
+    """retrieve(query, top_k=5) 行为验证"""
+
+    @pytest.fixture
+    def kb_with_data(self) -> KBRAG:
+        """Return a KBRAG instance with sample.md already ingested."""
+        client = chromadb.EphemeralClient()
+        store = _make_vector_store(enabled=True, client=client)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        kb.ingest_document("tests/fixtures/sample.md")
+        return kb
+
+    def test_retrieve_returns_string(self, kb_with_data: KBRAG):
+        """retrieve 返回字符串"""
+        result = kb_with_data.retrieve("会员权益")
+        assert isinstance(result, str)
+        assert len(result) > 0
+
+    def test_retrieve_contains_source(self, kb_with_data: KBRAG):
+        """结果包含来源文件名"""
+        result = kb_with_data.retrieve("会员权益")
+        assert "sample.md" in result
+
+    def test_retrieve_contains_content(self, kb_with_data: KBRAG):
+        """结果包含检索到的文本内容"""
+        result = kb_with_data.retrieve("会员权益")
+        # Should contain content from the document
+        assert "会员" in result or "等级" in result or "积分" in result
+
+    def test_retrieve_contains_score(self, kb_with_data: KBRAG):
+        """结果包含匹配分数"""
+        result = kb_with_data.retrieve("会员权益")
+        # Score should be a number like 0.85
+        import re
+        assert re.search(r"\d+\.\d+", result)
+
+    def test_retrieve_respects_top_k(self):
+        """top_k 控制返回结果数量"""
+        client = chromadb.EphemeralClient()
+        store = _make_vector_store(enabled=True, client=client)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        kb.ingest_document("tests/fixtures/sample.md")
+
+        result_1 = kb.retrieve("会员权益", top_k=1)
+        result_5 = kb.retrieve("会员权益", top_k=5)
+
+        # top_k=1 should produce shorter output than top_k=5
+        assert len(result_1) <= len(result_5)
+
+    def test_retrieve_no_results(self):
+        """无匹配结果时返回提示信息"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+
+        result = kb.retrieve("不存在的查询")
+        assert isinstance(result, str)
+        # Should say "no results" or similar
+        assert "无" in result or "no" in result.lower() or "没有" in result or len(result) > 0

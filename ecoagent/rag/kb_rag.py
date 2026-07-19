@@ -87,3 +87,31 @@ class KBRAG:
             "filename": source,
             "chunk_count": count,
         }
+
+    def retrieve(self, query: str, top_k: int = 5) -> str:
+        """检索与查询语义匹配的文档块。
+
+        Args:
+            query: 查询文本。
+            top_k: 返回结果数量上限。默认 5。
+
+        Returns:
+            格式化的检索结果文本，可用于 LLM 上下文。
+        """
+        results = self.vector_store.query(query, top_k=top_k)
+
+        if not results:
+            return "未检索到相关结果。"
+
+        lines: list[str] = [f"检索到 {len(results)} 条相关结果：\n"]
+
+        for i, r in enumerate(results, start=1):
+            score = r.get("score", 0)
+            source = r.get("source", "未知")
+            content = r.get("content", "").strip()
+            lines.append(
+                f"[{i}] {source} (匹配度: {score:.2f})\n"
+                f"    {content}\n"
+            )
+
+        return "\n".join(lines)
