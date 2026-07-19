@@ -23,7 +23,7 @@ class TestRetrieverSkeleton:
 
     def test_instantiate_minimal(self):
         """Can create Retriever with vector_store and embedding_service."""
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         retriever = Retriever(
             vector_store=MagicMock(),
@@ -37,7 +37,7 @@ class TestRetrieverSkeleton:
 
     def test_add_chunks_stores_chunks(self):
         """add_chunks appends to internal chunk list."""
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         retriever = Retriever(
             vector_store=MagicMock(),
@@ -55,7 +55,7 @@ class TestRetrieverSkeleton:
 
     def test_add_chunks_invalidates_bm25_index(self):
         """After add_chunks, existing BM25 index is cleared."""
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         retriever = Retriever(
             vector_store=MagicMock(),
@@ -73,7 +73,7 @@ class TestRetrieverBM25:
 
     def _make_retriever(self, chunks: list[Chunk] | None = None):
         """Helper: create Retriever, optionally add chunks."""
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         retriever = Retriever(
             vector_store=MagicMock(),
@@ -131,8 +131,8 @@ class TestRetrieverBM25:
         assert results[0]["chunk_index"] == 0
         assert results[0]["score"] > results[1]["score"]
 
-    def test_retrieve_returns_bm25_results_when_no_vector(self):
-        """retrieve() defaults to BM25-only when vector_store returns empty."""
+    def test_hybrid_returns_bm25_results_when_no_vector(self):
+        """hybrid() defaults to BM25-only when vector_store returns empty."""
         retriever = self._make_retriever(
             chunks=[
                 Chunk(content="退货政策 七天 无理由", source="policy.md", chunk_index=0),
@@ -141,21 +141,36 @@ class TestRetrieverBM25:
         )
         retriever.vector_store.query.return_value = []
 
-        results = retriever.retrieve("退货", top_k=5)
+        results = retriever.hybrid("退货", top_k=5)
         assert len(results) >= 1
         assert all("score" in r for r in results)
 
-    def test_retrieve_no_chunks_returns_empty(self):
-        """retrieve() when no chunks have been added returns []."""
-        from ecoagent.rag.retriever import Retriever
+    def test_hybrid_no_chunks_returns_empty(self):
+        """hybrid() when no chunks have been added returns []."""
+        from ecoagent.rag.hybrid import Retriever
 
         retriever = Retriever(
             vector_store=MagicMock(),
             embedding_service=MagicMock(),
         )
         retriever.vector_store.query.return_value = []
-        results = retriever.retrieve("test")
+        results = retriever.hybrid("test")
         assert results == []
+
+    def test_retrieve_is_pure_vector(self):
+        """retrieve() now delegates to vector_store.query (pure vector)."""
+        from ecoagent.rag.hybrid import Retriever
+
+        retriever = Retriever(
+            vector_store=MagicMock(),
+            embedding_service=MagicMock(),
+        )
+        retriever.vector_store.query.return_value = [
+            {"content": "vec result", "score": 0.9, "source": "a.md", "chunk_index": 0},
+        ]
+        results = retriever.retrieve("test", top_k=3)
+        retriever.vector_store.query.assert_called_once_with("test", top_k=3)
+        assert len(results) == 1
 
     def test_bm25_empty_corpus_returns_empty(self):
         """_bm25_retrieve with empty corpus returns []."""
@@ -171,7 +186,7 @@ class TestVectorRetrieve:
     """Tests for _vector_retrieve with mocked VectorStore."""
 
     def _make_retriever(self):
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         vs = MagicMock()
         emb = MagicMock()
@@ -245,14 +260,14 @@ class TestRRFFusion:
 
     def test_rrf_both_empty(self):
         """Both empty → []."""
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         result = Retriever._rrf_fusion([], [], top_k=5)
         assert result == []
 
     def test_rrf_only_vector(self):
         """Only vector results → passed through (top_k)."""
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         vec = [self._make_vector_result("a.md", i) for i in range(3)]
         result = Retriever._rrf_fusion(vec, [], top_k=5)
@@ -260,7 +275,7 @@ class TestRRFFusion:
 
     def test_rrf_only_bm25(self):
         """Only BM25 results → passed through (top_k)."""
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         bm = [self._make_bm25_result("a.md", i) for i in range(3)]
         result = Retriever._rrf_fusion([], bm, top_k=5)
@@ -268,7 +283,7 @@ class TestRRFFusion:
 
     def test_rrf_combined_dedup(self):
         """Same doc in both vec and BM25 → deduped (appears once)."""
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         vec = [self._make_vector_result("a.md", 0)]
         bm = [self._make_bm25_result("a.md", 0)]  # same source+chunk_index
@@ -279,7 +294,7 @@ class TestRRFFusion:
 
     def test_rrf_ordering_by_score(self):
         """RRF results sorted by combined score descending."""
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         vec = [self._make_vector_result("a.md", 0)]
         bm = [self._make_bm25_result("b.md", 0)]  # different doc
@@ -289,7 +304,7 @@ class TestRRFFusion:
 
     def test_rrf_top_k_enforced(self):
         """RRF caps at top_k results."""
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         vec = [self._make_vector_result("a.md", i) for i in range(5)]
         result = Retriever._rrf_fusion(vec, [], top_k=3)
@@ -297,18 +312,18 @@ class TestRRFFusion:
 
     def test_rrf_removes_retriever_tag(self):
         """_retriever_tag is stripped from output."""
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         vec = [self._make_vector_result("a.md", 0)]
         result = Retriever._rrf_fusion(vec, [], top_k=5)
         assert "_retriever_tag" not in result[0]
 
 
-class TestRetrieveCombined:
-    """Tests for retrieve() with combined vector + BM25 pipeline."""
+class TestHybridRetrieve:
+    """Tests for hybrid() with combined vector + BM25 pipeline."""
 
     def _make_retriever(self, chunks: list[Chunk] | None = None):
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         vs = MagicMock()
         emb = MagicMock()
@@ -318,40 +333,40 @@ class TestRetrieveCombined:
             retriever.add_chunks(chunks)
         return retriever, vs
 
-    def test_retrieve_combines_vector_and_bm25(self):
-        """retrieve() returns RRF-fused results from both sources."""
+    def test_hybrid_combines_vector_and_bm25(self):
+        """hybrid() returns RRF-fused results from both sources."""
         retriever, vs = self._make_retriever(
             chunks=[Chunk(content="退货政策 七天 无理由", source="policy.md", chunk_index=0)]
         )
         vs.query.return_value = [
             {"content": "policy content", "score": 0.85, "source": "policy.md", "chunk_index": 0}
         ]
-        results = retriever.retrieve("退货", top_k=5)
+        results = retriever.hybrid("退货", top_k=5)
         assert len(results) >= 1
         assert all("score" in r for r in results)
         # No internal tags in output
         assert all("_retriever_tag" not in r for r in results)
 
-    def test_retrieve_vector_disabled_falls_back_to_bm25(self):
-        """retrieve() falls back to BM25-only when vector is disabled."""
+    def test_hybrid_vector_disabled_falls_back_to_bm25(self):
+        """hybrid() falls back to BM25-only when vector is disabled."""
         retriever, vs = self._make_retriever(
             chunks=[Chunk(content="退货政策", source="policy.md", chunk_index=0)]
         )
         retriever.embedding_service._enabled = False
         vs.query.return_value = []
 
-        results = retriever.retrieve("退货", top_k=5)
+        results = retriever.hybrid("退货", top_k=5)
         assert len(results) >= 1
 
-    def test_retrieve_respects_top_k(self):
-        """retrieve() returns at most top_k results."""
+    def test_hybrid_respects_top_k(self):
+        """hybrid() returns at most top_k results."""
         retriever, vs = self._make_retriever(
             chunks=[
                 Chunk(content=f"文档内容 {i}", source="test.md", chunk_index=i) for i in range(20)
             ]
         )
         vs.query.return_value = []
-        results = retriever.retrieve("文档", top_k=3)
+        results = retriever.hybrid("文档", top_k=3)
         assert len(results) <= 3
 
 
@@ -364,7 +379,7 @@ class TestReranker:
     def _make_retriever(
         self, reranker_api_key="sk-test", reranker_base_url="https://test.api.com/v1"
     ):
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         vs = MagicMock()
         emb = MagicMock()
@@ -415,7 +430,7 @@ class TestRerankerIntegration:
     """Tests for _rerank HTTP calls with mocked responses."""
 
     def _make_reranker_retriever(self):
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         vs = MagicMock()
         emb = MagicMock()
@@ -500,12 +515,45 @@ class TestRerankerIntegration:
         assert len(reranked) == 2
 
 
+class TestRerankerResponseParsing:
+    """Tests for reranker response handling (inline in _rerank)."""
+
+    def _make_reranker_retriever(self):
+        from ecoagent.rag.hybrid import Retriever
+
+        vs = MagicMock()
+        emb = MagicMock()
+        emb._enabled = True
+        return Retriever(
+            vector_store=vs,
+            embedding_service=emb,
+            reranker_api_key="sk-test",
+            reranker_base_url="https://test.api.com/v1",
+            reranker_model="test-reranker",
+        )
+
+    def test_rerank_simple_results_array(self):
+        """_rerank handles {results: [{index, relevance_score}]}."""
+        import httpx
+
+        retriever = self._make_reranker_retriever()
+        input_results = [{"content": "doc", "score": 0.9, "source": "a.md", "chunk_index": i} for i in range(3)]
+        mock_resp = MagicMock(spec=httpx.Response)
+        mock_resp.json.return_value = {
+            "results": [{"index": 0, "relevance_score": 0.95}, {"index": 1, "relevance_score": 0.85}]
+        }
+        with patch("httpx.post", return_value=mock_resp):
+            reranked = retriever._rerank("q", input_results, top_k=3)
+        assert len(reranked) == 2
+        assert reranked[0]["score"] == 0.95
+
+
 class TestRetrieverFromConfig:
     """Tests for Retriever.from_config() classmethod."""
 
     def test_from_config_creates_instance(self, clear_env):
         """from_config() returns a Retriever instance."""
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         retriever = Retriever.from_config()
         assert isinstance(retriever, Retriever)
@@ -514,7 +562,7 @@ class TestRetrieverFromConfig:
 
     def test_from_config_sets_reranker_config(self, clear_env):
         """from_config() reads reranker config from environment."""
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         retriever = Retriever.from_config()
         # When env is clean, reranker_api_key should be empty
@@ -522,11 +570,11 @@ class TestRetrieverFromConfig:
         assert "api.siliconflow.cn" in retriever._reranker_base_url
 
 
-class TestRetrieverGracefulDegradation:
+class TestGracefulDegradation:
     """Tests for graceful degradation when components are disabled."""
 
     def _make_retriever(self, chunks: list[Chunk] | None = None):
-        from ecoagent.rag.retriever import Retriever
+        from ecoagent.rag.hybrid import Retriever
 
         vs = MagicMock()
         emb = MagicMock()
@@ -537,26 +585,26 @@ class TestRetrieverGracefulDegradation:
         return retriever, vs, emb
 
     def test_all_disabled_returns_empty(self):
-        """Both BM25 and vector disabled → retrieve() returns []."""
+        """Both BM25 and vector disabled → hybrid() returns []."""
         retriever, vs, emb = self._make_retriever()
         emb._enabled = False
         # No chunks added
-        results = retriever.retrieve("test")
+        results = retriever.hybrid("test")
         assert results == []
 
-    def test_bm25_without_vector_when_no_chunks(self):
+    def test_hybrid_bm25_without_vector_when_no_chunks(self):
         """No chunks and vector disabled → empty."""
         retriever, vs, emb = self._make_retriever()
         emb._enabled = False
-        results = retriever.retrieve("test")
+        results = retriever.hybrid("test")
         assert results == []
 
-    def test_vector_only_no_bm25_chunks(self):
+    def test_hybrid_vector_only_no_bm25_chunks(self):
         """No chunks added, vector enabled → uses vector alone."""
         retriever, vs, emb = self._make_retriever()
         vs.query.return_value = [
             {"content": "vec result", "score": 0.9, "source": "a.md", "chunk_index": 0},
         ]
-        results = retriever.retrieve("test", top_k=5)
+        results = retriever.hybrid("test", top_k=5)
         assert len(results) == 1
         assert results[0]["source"] == "a.md"

@@ -87,8 +87,12 @@ class Retriever:
         self._bm25 = None  # 标记索引失效
         logger.debug("Retriever: added %d chunks (total: %d)", len(chunks), len(self._bm25_chunks))
 
-    def retrieve(self, query: str, top_k: int = 5) -> list[dict]:
+    def hybrid(self, query: str, top_k: int = 5) -> list[dict]:
         """混合检索：向量 + BM25 → RRF → (可选) Reranker。
+
+        这是 Retriever 的主入口，组合多种检索策略以获得最佳结果。
+        与 ``retrieve()`` 纯向量检索不同，hybrid 同时使用 BM25 稀疏检索
+        和向量稠密检索，并通过 RRF 融合 + 可选 Reranker 精排。
 
         Args:
             query: 查询文本。
@@ -122,15 +126,37 @@ class Retriever:
 
         return _strip_tags(fused[:top_k])
 
+    def retrieve(self, query: str, top_k: int = 5) -> list[dict]:
+        """纯向量检索（向后兼容）。
+
+        直接委托给 :meth:`VectorStore.query`。
+        如需混合检索（BM25 + 向量 + RRF + Reranker），请使用 :meth:`hybrid`。
+
+        Args:
+            query: 查询文本。
+            top_k: 返回结果数量上限。默认 5。
+
+        Returns:
+            ``[{content, score, source, chunk_index, metadata}, ...]``
+        """
+        return self.vector_store.query(query, top_k=top_k)
+
     # ── BM25 ──────────────────────────────────────────────────
 
     def _ensure_bm25_index(self) -> None:
-        """Lazy-build BM25 索引。如果已存在则跳过。"""
+        """Lazy-build BM25 索引。如果已存在则跳过。
+
+        当 ``_bm25_chunks`` 为空但 vector_store 有数据时，自动从
+        vector_store 同步所有文档来构建 BM25 索引。保证 BM25 和向量库
+        使用同一份数据源，无需调用者手动同步。
+        """
         if self._bm25 is not None:
             return
         if not self._bm25_chunks:
-            self._bm25 = None
-            return
+            self._auto_sync_from_vector_store()
+            if not self._bm25_chunks:
+                self._bm25 = None
+                return
 
         import jieba
         from rank_bm25 import BM25Plus
@@ -144,6 +170,31 @@ class Retriever:
         # BM25Plus has a delta floor that prevents zero scores on small corpuses
         self._bm25 = BM25Plus(tokenized_corpus)
         logger.debug("BM25 index built: %d docs", len(self._bm25_chunks))
+
+    def _auto_sync_from_vector_store(self) -> None:
+        """从 vector_store 自动拉取所有文档来构建 BM25 索引。
+
+        仅当 ``_bm25_chunks`` 为空且 vector_store 可用时执行。
+        ``get_all_chunks`` 不存在时静默跳过（兼容 MagicMock 测试场景）。
+        """
+        if not self._has_vector_capacity():
+            return
+        try:
+            get_all = getattr(self.vector_store, "get_all_chunks", None)
+            if get_all is None:
+                return
+            chunks = get_all()
+            # isinstance 检查：MagicMock 返回的不是 list，防止后续 jieba 崩溃
+            if not isinstance(chunks, list):
+                return
+            if chunks:
+                self._bm25_chunks = chunks
+                logger.info(
+                    "Auto-synced %d chunks from vector_store for BM25 index",
+                    len(chunks),
+                )
+        except Exception:
+            logger.warning("Failed to auto-sync chunks from vector_store", exc_info=True)
 
     def _bm25_retrieve(self, query: str, top_k: int = 15) -> list[dict]:
         """BM25 稀疏检索。
@@ -292,9 +343,10 @@ class Retriever:
         response.raise_for_status()
         data = response.json()
 
-        # 解析 SiliconFlow 格式的 rerank 响应
+        # Reranker 响应约定格式：{"results": [{"index": 0, "relevance_score": 0.95}, ...]}
+        raw_items = data.get("results", [])
         reranked: list[dict] = []
-        for item in data.get("results", []):
+        for item in raw_items:
             idx = item.get("index", 0)
             if idx < len(results):
                 result = dict(results[idx])

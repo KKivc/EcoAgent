@@ -25,7 +25,8 @@
 - async（LLMClient 是 async）
 
 ### 3. Retriever 采用组合模式
-- 向量搜索委托给现有的 `VectorStore.query()`，召回 **top 10**
+- 向量搜索委托给现有的 `VectorStore.query()`，**Retriever 内部**为混合检索调用 `top_k=10` 作为召回池
+  - 纯向量模式（KBRAG 未配置 Retriever）时，`KBRAG.retrieve()` 直接调 `VectorStore.query(top_k=5)`，与 Plan-01 行为一致
 - BM25 使用 `rank-bm25` 库 + **jieba 分词**，召回 **top 15**
 - RRF：`score = 1 / (k + rank)`，k=60，去重合并 **25 条**
 - RRF 后删除最低分 10 条，保留 **15 条**送 Reranker

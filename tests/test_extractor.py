@@ -271,6 +271,87 @@ class TestEntityExtractorLLMCall:
         assert len(entities) == 1
 
     @pytest.mark.asyncio
+    async def test_dedup_relations(self, mock_llm_client):
+        """Same relation appearing twice → deduplicated."""
+        mock_llm_client.chat.return_value = LLMResponse(
+            content=json.dumps(
+                {
+                    "entities": [
+                        {"type": "Product", "name": "iPhone 15", "properties": {}},
+                        {"type": "Brand", "name": "Apple", "properties": {}},
+                    ],
+                    "relations": [
+                        {
+                            "subject_type": "Product",
+                            "subject_name": "iPhone 15",
+                            "type": "BELONGS_TO",
+                            "object_type": "Brand",
+                            "object_name": "Apple",
+                            "properties": {},
+                        },
+                        {
+                            "subject_type": "Product",
+                            "subject_name": "iPhone 15",
+                            "type": "BELONGS_TO",
+                            "object_type": "Brand",
+                            "object_name": "Apple",
+                            "properties": {},
+                        },
+                    ],
+                }
+            ),
+        )
+
+        extractor = EntityExtractor(llm_client=mock_llm_client)
+        chunks = [FakeChunk("iPhone 15 by Apple", "products.md")]
+        entities, relations = await extractor.extract(chunks)
+
+        # Same relation twice → deduplicated to 1
+        assert len(relations) == 1
+        assert relations[0]["subject_name"] == "iPhone 15"
+        assert relations[0]["object_name"] == "Apple"
+
+    @pytest.mark.asyncio
+    async def test_dedup_relations_preserves_different(self, mock_llm_client):
+        """Different relations with same subject but different type/object → preserved."""
+        mock_llm_client.chat.return_value = LLMResponse(
+            content=json.dumps(
+                {
+                    "entities": [
+                        {"type": "Product", "name": "iPhone 15", "properties": {}},
+                        {"type": "Brand", "name": "Apple", "properties": {}},
+                        {"type": "Policy", "name": "一年保修", "properties": {}},
+                    ],
+                    "relations": [
+                        {
+                            "subject_type": "Product",
+                            "subject_name": "iPhone 15",
+                            "type": "BELONGS_TO",
+                            "object_type": "Brand",
+                            "object_name": "Apple",
+                            "properties": {},
+                        },
+                        {
+                            "subject_type": "Product",
+                            "subject_name": "iPhone 15",
+                            "type": "HAS_POLICY",
+                            "object_type": "Policy",
+                            "object_name": "一年保修",
+                            "properties": {},
+                        },
+                    ],
+                }
+            ),
+        )
+
+        extractor = EntityExtractor(llm_client=mock_llm_client)
+        chunks = [FakeChunk("iPhone 15 with 一年保修 by Apple", "products.md")]
+        entities, relations = await extractor.extract(chunks)
+
+        # Two different relations → both preserved
+        assert len(relations) == 2
+
+    @pytest.mark.asyncio
     async def test_aggregates_multiple_chunks(self, mock_llm_client):
         """All chunks content is included in the LLM prompt."""
         mock_llm_client.chat.return_value = LLMResponse(

@@ -5,6 +5,8 @@ and 4 pre-defined relation types (BELONGS_TO, HAS_POLICY, RELATED_TO, REQUIRES).
 
 Gracefully skips when no LLM client is configured — returns ([], []) and
 logs a warning at construction time.
+
+Prompt templates live in ``ecoagent/prompt/extract_prompt.py``.
 """
 
 from __future__ import annotations
@@ -12,9 +14,10 @@ from __future__ import annotations
 import json
 import logging
 from enum import Enum
-from typing import Any
 
 from ecoagent.infra.llm import LLMClient, Message
+from ecoagent.infra.prompts import EXTRACT_SYSTEM_PROMPT
+from ecoagent.rag.chunker import Chunk
 
 logger = logging.getLogger(__name__)
 
@@ -50,45 +53,8 @@ class RelationType(str, Enum):
 RELATION_TYPES: list[str] = [r.value for r in RelationType]
 """Convenience list of relation type strings for prompt construction."""
 
-# ── LLM prompt templates ─────────────────────────────────────
 
-_SYSTEM_PROMPT = """你是一个知识图谱实体关系提取助手。请从用户提供的文档内容中提取实体和关系。
-
-## 实体类型（仅使用以下5种）
-- **Product** — 商品/产品（如 iPhone 15, 华为 Mate 60）
-- **Category** — 品类/分类（如 手机, 笔记本电脑）
-- **Policy** — 政策/规则/条款（如 7天无理由退货, 一年保修）
-- **Brand** — 品牌（如 Apple, 华为）
-- **Action** — 动作/操作（如 退货, 换货, 申请退款）
-
-## 关系类型（仅使用以下4种）
-- **BELONGS_TO** — 属于（商品→品类, 商品→品牌）
-- **HAS_POLICY** — 有政策（商品/品类→政策）
-- **RELATED_TO** — 相关（商品→商品, 品类→品类）
-- **REQUIRES** — 需要（动作→政策, 商品→动作）
-
-## 输出格式
-请严格按以下 JSON 格式输出，不要添加任何其他文字：
-
-```json
-{{
-  "entities": [
-    {{"type": "Product", "name": "iPhone 15", "properties": {{"price": 699}}}}
-  ],
-  "relations": [
-    {{"subject_type": "Product", "subject_name": "iPhone 15", "type": "BELONGS_TO", "object_type": "Category", "object_name": "手机", "properties": {{}}}}
-  ]
-}}
-```
-
-要求：
-- type/relation_type 必须严格使用上面定义的枚举值，不要发明新类型
-- 每个实体只出现一次，不要重复
-- 如果没有任何实体或关系，返回空的列表：{{"entities": [], "relations": []}}
-- 只输出 JSON，不要任何解释"""
-
-
-def _build_user_message(chunks: list[Any]) -> str:
+def _build_user_message(chunks: list[Chunk]) -> str:
     """Build the user message containing all chunk contents."""
     parts: list[str] = ["请从以下文档内容中提取实体和关系：\n"]
     for i, chunk in enumerate(chunks):
@@ -140,12 +106,12 @@ class EntityExtractor:
 
     async def extract(
         self,
-        chunks: list[Any],
+        chunks: list[Chunk],
     ) -> tuple[list[dict], list[dict]]:
         """Extract entities and relations from document chunks.
 
         Args:
-            chunks: List of chunk-like objects (must have ``.content``, ``.source``).
+            chunks: List of :class:`Chunk` objects from the Chunker.
 
         Returns:
             A 2-tuple ``(entities, relations)`` where each entity is a dict
@@ -153,21 +119,18 @@ class EntityExtractor:
             relation is ``{"subject_type": ..., "subject_name": ..., "type": ...,
             "object_type": ..., "object_name": ..., "properties": {...}}``.
         """
-        if not self._enabled:
+        if not self._enabled or not chunks:
             return [], []
 
         return await self._extract_impl(chunks)
 
     async def _extract_impl(
         self,
-        chunks: list[Any],
+        chunks: list[Chunk],
     ) -> tuple[list[dict], list[dict]]:
-        """Build prompt, call LLM, parse JSON, deduplicate."""
-        if not chunks:
-            return [], []
-
+        """Build prompt, call LLM, parse JSON, validate types, deduplicate."""
         messages = [
-            Message(role="system", content=_SYSTEM_PROMPT),
+            Message(role="system", content=EXTRACT_SYSTEM_PROMPT),
             Message(role="user", content=_build_user_message(chunks)),
         ]
 
@@ -206,12 +169,27 @@ class EntityExtractor:
         ]
 
         # Deduplicate entities by (type, name)
-        seen: set[tuple[str, str]] = set()
+        seen_entities: set[tuple[str, str]] = set()
         deduped_entities: list[dict] = []
         for e in entities:
             key = (e.get("type", ""), e.get("name", ""))
-            if key not in seen:
-                seen.add(key)
+            if key not in seen_entities:
+                seen_entities.add(key)
                 deduped_entities.append(e)
 
-        return deduped_entities, relations
+        # Deduplicate relations by full identity
+        seen_relations: set[tuple[str, str, str, str, str]] = set()
+        deduped_relations: list[dict] = []
+        for r in relations:
+            key = (
+                r.get("subject_type", ""),
+                r.get("subject_name", ""),
+                r.get("type", ""),
+                r.get("object_type", ""),
+                r.get("object_name", ""),
+            )
+            if key not in seen_relations:
+                seen_relations.add(key)
+                deduped_relations.append(r)
+
+        return deduped_entities, deduped_relations

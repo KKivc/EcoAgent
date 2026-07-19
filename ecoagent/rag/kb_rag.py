@@ -1,6 +1,7 @@
 """KBRAG — end-to-end RAG pipeline.
 
-Orchestrates: converter → chunker → embedding → vector_store.
+Orchestrates: converter → chunker → embedding → vector_store,
+with optional graph store, entity extraction, and hybrid retrieval.
 
 用法:
     kb = KBRAG.from_config()
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+from typing import Any
 
 from ecoagent.rag.chunker import Chunker
 from ecoagent.rag.parser.converter import DocumentConverter
@@ -27,6 +29,9 @@ class KBRAG:
         converter: Document parser.
         chunker: Text chunker.
         vector_store: Vector storage and retrieval.
+        graph_store: Optional Neo4j graph storage for entity relations.
+        extractor: Optional LLM-based entity/relation extractor.
+        retriever: Optional hybrid retriever (BM25 + vector + RRF + Reranker).
     """
 
     def __init__(
@@ -34,20 +39,34 @@ class KBRAG:
         converter: DocumentConverter,
         chunker: Chunker,
         vector_store: VectorStore,
+        *,
+        graph_store: Any = None,
+        extractor: Any = None,
+        retriever: Any = None,
     ):
         self.converter = converter
         self.chunker = chunker
         self.vector_store = vector_store
+        self.graph_store = graph_store
+        self.extractor = extractor
+        self.retriever = retriever
 
     # ── Public API ────────────────────────────────────────────
 
     @classmethod
     def from_config(cls) -> KBRAG:
-        """从环境配置创建 KBRAG 实例。"""
+        """从环境配置创建 KBRAG 实例（自动创建/跳过可选组件）。"""
+        from ecoagent.rag.extractor import EntityExtractor
+        from ecoagent.rag.graph_store import GraphStore
+        from ecoagent.rag.hybrid import Retriever
+
         return cls(
             converter=DocumentConverter(),
             chunker=Chunker(),
             vector_store=VectorStore.from_config(),
+            graph_store=GraphStore.from_config(),
+            extractor=EntityExtractor.from_config(),
+            retriever=Retriever.from_config(),
         )
 
     def ingest_document(self, file_path: str) -> dict:

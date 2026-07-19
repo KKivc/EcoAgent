@@ -4,11 +4,18 @@ Plan for Task 4.1 slices:
   Slice 1: KBRAG skeleton + from_config() + ingest_document() (happy path)
   Slice 2: retrieve(query, top_k=5)
   Slice 3: Graceful degradation (disabled embedding, edge cases)
+
+Plan for Task 2.4 slices (KBRAG graph hybrid integration):
+  Slice 1: Constructor accepts optional graph_store, extractor, retriever
+  Slice 2: ingest_document with entity extraction + graph + BM25
+  Slice 3: retrieve with hybrid + entity relations
+  Slice 4: Graceful degradation + backward compat integration
 """
 
 from __future__ import annotations
 
 import logging
+from unittest.mock import MagicMock
 
 import chromadb
 import pytest
@@ -320,3 +327,65 @@ class TestGracefulDegradation:
 
         # Should contain a warning about skipped embedding
         assert any("skipped" in rec.message or "disabled" in rec.message for rec in caplog.records)
+
+
+# ── Slice 1: Constructor + from_config with optional components ──
+
+
+class TestKBRAGOptionalComponents:
+    """KBRAG 接受可选的 graph_store, extractor, retriever 参数"""
+
+    def test_construct_without_optional_params(self):
+        """不传可选参数，默认值为 None"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        assert kb.graph_store is None
+        assert kb.extractor is None
+        assert kb.retriever is None
+
+    def test_construct_with_optional_params(self):
+        """显式传入 graph_store, extractor, retriever"""
+        store = _make_vector_store(enabled=True)
+        graph_store = MagicMock()
+        extractor = MagicMock()
+        retriever = MagicMock()
+
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+            graph_store=graph_store,
+            extractor=extractor,
+            retriever=retriever,
+        )
+        assert kb.graph_store is graph_store
+        assert kb.extractor is extractor
+        assert kb.retriever is retriever
+
+    def test_construct_with_partial_optional_params(self):
+        """只传部分可选参数，其余为 None"""
+        store = _make_vector_store(enabled=True)
+        graph_store = MagicMock()
+
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+            graph_store=graph_store,
+        )
+        assert kb.graph_store is graph_store
+        assert kb.extractor is None
+        assert kb.retriever is None
+
+    def test_from_config_returns_instance(self):
+        """from_config() 返回 KBRAG 实例（可选组件由 config 决定）"""
+        kb = KBRAG.from_config()
+        assert isinstance(kb, KBRAG)
+        # 可选组件可能是 None 或实际实例，取决于 env
+        assert hasattr(kb, "graph_store")
+        assert hasattr(kb, "extractor")
+        assert hasattr(kb, "retriever")

@@ -117,9 +117,9 @@ Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索
 
 **Files touched:**
 - `pyproject.toml` — `+ "rank-bm25>=0.2", "jieba>=0.42"`
-- `ecoagent/rag/retriever.py` — 新建
+- `ecoagent/rag/hybrid.py` — 新建
 - `ecoagent/rag/__init__.py` — `+ Retriever` 导出
-- `tests/test_retriever.py` — 新建
+- `tests/test_hybrid.py` — 新建
 
 **Estimated scope:** Medium (2 文件 + 1 test)
 

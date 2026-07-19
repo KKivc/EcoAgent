@@ -161,6 +161,30 @@ class VectorStore:
                     sources.add(m["source"])
         return sorted(sources)
 
+    def get_all_chunks(self) -> list[Chunk]:
+        """获取所有已存储的文档块，用于构建 BM25 索引。
+
+        Returns:
+            所有 Chunk 的列表。Chunk 的 heading_path 无法从 ChromaDB 恢复，
+            默认为空列表。
+        """
+        collection = self._get_collection()
+        data = collection.get(include=["documents", "metadatas"])
+        if not data or not data.get("documents"):
+            return []
+
+        chunks: list[Chunk] = []
+        for i, doc in enumerate(data["documents"]):
+            meta = data["metadatas"][i] if data.get("metadatas") else {}
+            chunks.append(
+                Chunk(
+                    content=doc,
+                    source=meta.get("source", ""),
+                    chunk_index=meta.get("chunk_index", 0),
+                )
+            )
+        return chunks
+
     # ── Internals ─────────────────────────────────────────────
 
     def _ensure_client(self) -> None:

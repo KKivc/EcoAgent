@@ -17,15 +17,12 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from ecoagent.rag.extractor import RelationType
+
 logger = logging.getLogger(__name__)
 
 
-VALID_RELATION_TYPES: frozenset[str] = frozenset({
-    "BELONGS_TO",
-    "HAS_POLICY",
-    "RELATED_TO",
-    "REQUIRES",
-})
+VALID_RELATION_TYPES: frozenset[str] = frozenset(r.value for r in RelationType)
 
 
 class GraphStore:
@@ -105,12 +102,12 @@ class GraphStore:
 
     def upsert_relation(
         self,
-        subject_type: str,      # 实体起点类型  
-        subject_name: str,      # 实体起点名称
-        relation_type: str,     # 关系类型
-        object_type: str,       # 实体目标类型
-        object_name: str,       # 实体目标名称
-        properties: dict | None = None, # 关系自身的属性（
+        subject_type: str,  # 实体起点类型
+        subject_name: str,  # 实体起点名称
+        relation_type: str,  # 关系类型
+        object_type: str,  # 实体目标类型
+        object_name: str,  # 实体目标名称
+        properties: dict | None = None,  # 关系自身的属性（
     ) -> bool:
         """Create or update a relation between two entities.
 
@@ -192,10 +189,10 @@ class GraphStore:
 
     def query_related(
         self,
-        entity_type: str,   # 实体起点类型
-        name: str,          # 实体起点名称
-        rel_types: list[str] | None = None, # 可选过滤
-        depth: int = 2,     # 查询深度 depth=1 只看直接邻居，depth=2 看"朋友的朋友"
+        entity_type: str,  # 实体起点类型
+        name: str,  # 实体起点名称
+        rel_types: list[str] | None = None,  # 可选过滤
+        depth: int = 2,  # 查询深度 depth=1 只看直接邻居，depth=2 看"朋友的朋友"
     ) -> list[dict]:
         """Query entities related to the given entity.
 
