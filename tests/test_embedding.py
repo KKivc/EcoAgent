@@ -121,6 +121,7 @@ class TestEmbeddingServiceCreation:
         """from_config() 使用配置中的 embedding_model"""
         service = EmbeddingService.from_config()
         from ecoagent.config import load_config
+
         cfg = load_config()
         assert service.model == cfg.embedding_model
 
@@ -133,9 +134,7 @@ class TestEmbed:
 
     def test_embed_returns_list_of_floats(self):
         """单文本嵌入返回 list[float]"""
-        transport = httpx.MockTransport(
-            lambda _: _mock_embedding_response([[0.1, 0.2, 0.3]])
-        )
+        transport = httpx.MockTransport(lambda _: _mock_embedding_response([[0.1, 0.2, 0.3]]))
         service = _make_enabled_service(http_client=httpx.Client(transport=transport))
 
         result = service.embed("test text")
@@ -164,9 +163,7 @@ class TestEmbed:
 
     def test_embed_empty_text(self):
         """空文本应返回空列表"""
-        transport = httpx.MockTransport(
-            lambda _: _mock_embedding_response([[]])
-        )
+        transport = httpx.MockTransport(lambda _: _mock_embedding_response([[]]))
         service = _make_enabled_service(http_client=httpx.Client(transport=transport))
 
         result = service.embed("")
@@ -190,9 +187,7 @@ class TestEmbed:
 
     def test_embed_respects_custom_dimension(self):
         """API 返回的维度可能不同于请求维度"""
-        transport = httpx.MockTransport(
-            lambda _: _mock_embedding_response([[0.1] * 256])
-        )
+        transport = httpx.MockTransport(lambda _: _mock_embedding_response([[0.1] * 256]))
         service = _make_enabled_service(http_client=httpx.Client(transport=transport))
 
         result = service.embed("test")
@@ -227,7 +222,7 @@ class TestEmbedBatch:
         transport = httpx.MockTransport(
             lambda _: _mock_embedding_response(
                 [[0.3, 0.4], [0.1, 0.2]],  # 值 [B的值, A的值]
-                indices=[1, 0],            # index 顺序 [B, A]
+                indices=[1, 0],  # index 顺序 [B, A]
             )
         )
         service = _make_enabled_service(http_client=httpx.Client(transport=transport))
@@ -257,9 +252,7 @@ class TestEmbedBatch:
 
     def test_embed_batch_empty_list(self):
         """空列表应返回空列表"""
-        transport = httpx.MockTransport(
-            lambda _: _mock_embedding_response([])
-        )
+        transport = httpx.MockTransport(lambda _: _mock_embedding_response([]))
         service = _make_enabled_service(http_client=httpx.Client(transport=transport))
 
         result = service.embed_batch([])
@@ -268,9 +261,7 @@ class TestEmbedBatch:
 
     def test_embed_batch_single_item(self):
         """单元素列表仍返回 list[list[float]]"""
-        transport = httpx.MockTransport(
-            lambda _: _mock_embedding_response([[0.5, 0.6]])
-        )
+        transport = httpx.MockTransport(lambda _: _mock_embedding_response([[0.5, 0.6]]))
         service = _make_enabled_service(http_client=httpx.Client(transport=transport))
 
         result = service.embed_batch(["单个"])

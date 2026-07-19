@@ -21,6 +21,7 @@ def _make_test_image(tmpdir: str) -> str:
         raw += b"\x00"  # filter byte
         for x in range(width):
             raw += b"\xff\x00\x00"  # red pixel
+
     # PNG chunks
     def chunk(chunk_type: bytes, data: bytes) -> bytes:
         c = chunk_type + data
@@ -29,12 +30,7 @@ def _make_test_image(tmpdir: str) -> str:
 
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     idat = zlib.compress(raw)
-    png = (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", ihdr)
-        + chunk(b"IDAT", idat)
-        + chunk(b"IEND", b"")
-    )
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
     sha256 = hashlib.sha256(png).hexdigest()
     path = os.path.join(tmpdir, f"{sha256}.png")
     if not os.path.isfile(path):

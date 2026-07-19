@@ -221,9 +221,7 @@ class TestRelationOperations:
         store = graph_store
         store._driver.execute_query.return_value = ([], None, None)
 
-        result = store.upsert_relation(
-            "Product", "iPhone 15", "BELONGS_TO", "Category", "手机"
-        )
+        result = store.upsert_relation("Product", "iPhone 15", "BELONGS_TO", "Category", "手机")
         assert result is True
 
     def test_upsert_relation_sends_cypher(self, graph_store):
@@ -231,9 +229,7 @@ class TestRelationOperations:
         store = graph_store
         store._driver.execute_query.return_value = ([], None, None)
 
-        store.upsert_relation(
-            "Product", "iPhone 15", "BELONGS_TO", "Category", "手机"
-        )
+        store.upsert_relation("Product", "iPhone 15", "BELONGS_TO", "Category", "手机")
 
         call_args = store._driver.execute_query.call_args
         query = call_args[0][0]
@@ -247,7 +243,11 @@ class TestRelationOperations:
         store._driver.execute_query.return_value = ([], None, None)
 
         store.upsert_relation(
-            "Product", "iPhone 15", "BELONGS_TO", "Category", "手机",
+            "Product",
+            "iPhone 15",
+            "BELONGS_TO",
+            "Category",
+            "手机",
             {"since": "2024"},
         )
 
@@ -293,9 +293,7 @@ class TestRelationOperations:
         store = graph_store
         store._driver.execute_query.return_value = ([], None, None)
 
-        store.query_related(
-            "Product", "iPhone 15", rel_types=["BELONGS_TO", "HAS_POLICY"]
-        )
+        store.query_related("Product", "iPhone 15", rel_types=["BELONGS_TO", "HAS_POLICY"])
 
         call_args = store._driver.execute_query.call_args
         query = call_args[0][0]
@@ -357,8 +355,6 @@ def _mock_neo4j_driver(side_effect=None):
 def graph_store():
     """Create a GraphStore with mocked neo4j driver."""
     with _mock_neo4j_driver():
-        store = GraphStore(
-            uri="bolt://localhost:7687", user="neo4j", password="test"
-        )
+        store = GraphStore(uri="bolt://localhost:7687", user="neo4j", password="test")
         yield store
         store.close()

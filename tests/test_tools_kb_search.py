@@ -91,9 +91,7 @@ async def test_register_and_execute_via_registry():
     with patch("ecoagent.tools.kb_search.KBRAG") as mock_kbrg_cls:
         mock_instance = MagicMock()
         mock_instance.retrieve.return_value = (
-            "检索到 1 条相关结果：\n\n"
-            "[1] membership.md (匹配度: 0.90)\n"
-            "    会员权益信息\n"
+            "检索到 1 条相关结果：\n\n[1] membership.md (匹配度: 0.90)\n    会员权益信息\n"
         )
         mock_kbrg_cls.from_config.return_value = mock_instance
         registry = ToolRegistry()

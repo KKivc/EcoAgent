@@ -24,6 +24,7 @@ def _make_png_bytes() -> bytes:
         raw += b"\x00"  # filter byte
         for _ in range(width):
             raw += b"\xff\x00\x00"
+
     # Build valid PNG
     def chunk(chunk_type: bytes, data: bytes) -> bytes:
         c = chunk_type + data
@@ -34,12 +35,7 @@ def _make_png_bytes() -> bytes:
 
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     idat = zlib.compress(raw)
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", ihdr)
-        + chunk(b"IDAT", idat)
-        + chunk(b"IEND", b"")
-    )
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
 @pytest.fixture
@@ -558,15 +554,7 @@ class TestChunkerTableIntegrity:
 
     def test_tables_before_and_after_heading(self):
         """Tables on both sides of a heading are in separate chunks."""
-        content = (
-            "| A | B |\n"
-            "|---|---|\n"
-            "| 1 | 2 |\n\n"
-            "## Mid\n\n"
-            "| C | D |\n"
-            "|---|---|\n"
-            "| 3 | 4 |\n"
-        )
+        content = "| A | B |\n|---|---|\n| 1 | 2 |\n\n## Mid\n\n| C | D |\n|---|---|\n| 3 | 4 |\n"
         result = ParseResult(content=content, tables=[], images=[], metadata={})
         chunks = Chunker().chunk(result, source="test.md")
         assert len(chunks) == 2
@@ -628,8 +616,7 @@ class TestChunkerMaxSize:
         # 200+ chars (≈100+ tokens at 2:1) should be split by small limit
         content = (
             "## Big Section\n\n"
-            + "This is a long paragraph that should be split. "
-            * 20  # ~400 chars ≈ 200 tokens
+            + "This is a long paragraph that should be split. " * 20  # ~400 chars ≈ 200 tokens
         )
         result = ParseResult(content=content, tables=[], images=[], metadata={})
         chunks = Chunker(max_chunk_size=50).chunk(result, source="test.md")
@@ -668,9 +655,9 @@ class TestChunkerMaxSize:
             head = chunks[i + 1].content.split()[:3]  # first ~3 words
             overlap_count = len(set(tail) & set(head))
             assert overlap_count >= 1, (
-                f"No overlap found between chunk {i} and chunk {i+1}\n"
+                f"No overlap found between chunk {i} and chunk {i + 1}\n"
                 f"  chunk[{i}].content ends with: {' '.join(tail)}\n"
-                f"  chunk[{i+1}].content starts with: {' '.join(head)}"
+                f"  chunk[{i + 1}].content starts with: {' '.join(head)}"
             )
 
     def test_default_constants(self):

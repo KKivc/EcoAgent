@@ -169,9 +169,7 @@ def test_parse_nonexistent_file():
 def test_extract_images_saves_png(sample_pdf_with_images):
     """_extract_images 将 PDF 图片存为 PNG 文件，返回含 sha256/path 的 dict"""
     with tempfile.TemporaryDirectory() as tmpdir:
-        images = DocumentConverter._extract_images(
-            sample_pdf_with_images, ".pdf", cache_dir=tmpdir
-        )
+        images = DocumentConverter._extract_images(sample_pdf_with_images, ".pdf", cache_dir=tmpdir)
 
         assert len(images) == 3  # 1 on page 2 + 2 on page 3
         for img in images:
@@ -190,9 +188,7 @@ def test_extract_images_saves_png(sample_pdf_with_images):
 def test_extract_images_page_numbers(sample_pdf_with_images):
     """images 记录正确的 1-based 页码"""
     with tempfile.TemporaryDirectory() as tmpdir:
-        images = DocumentConverter._extract_images(
-            sample_pdf_with_images, ".pdf", cache_dir=tmpdir
-        )
+        images = DocumentConverter._extract_images(sample_pdf_with_images, ".pdf", cache_dir=tmpdir)
         pages = [img["page"] for img in images]
         assert sorted(pages) == [2, 3, 3]
 
@@ -200,9 +196,7 @@ def test_extract_images_page_numbers(sample_pdf_with_images):
 def test_extract_images_content_dedup(sample_pdf_with_images):
     """相同内容的图片只存一个文件（content hash 去重）"""
     with tempfile.TemporaryDirectory() as tmpdir:
-        images = DocumentConverter._extract_images(
-            sample_pdf_with_images, ".pdf", cache_dir=tmpdir
-        )
+        images = DocumentConverter._extract_images(sample_pdf_with_images, ".pdf", cache_dir=tmpdir)
         deduped = _dedup_sequence(images)
         # Two identical blue images on page 3 → only 2 unique pixel contents
         unique_shas = set(img["sha256"] for img in images)

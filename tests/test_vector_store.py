@@ -78,10 +78,7 @@ def _make_chunks(*sources: str) -> list[Chunk]:
     Each source string generates one chunk with that source.
     Multiple strings generate multiple chunks, each with chunk_index 0.
     """
-    return [
-        Chunk(content=f"Content from {s}", source=s, chunk_index=0)
-        for s in sources
-    ]
+    return [Chunk(content=f"Content from {s}", source=s, chunk_index=0) for s in sources]
 
 
 # ── Slice 1: Skeleton + Config + add_documents ──────────
@@ -330,9 +327,11 @@ class TestDeleteDocument:
         client = chromadb.EphemeralClient()
         # First, add data with enabled embedding
         store_enabled = _make_store(enabled=True, client=client)
-        store_enabled.add_documents([
-            Chunk(content="数据", source="x.txt", chunk_index=0),
-        ])
+        store_enabled.add_documents(
+            [
+                Chunk(content="数据", source="x.txt", chunk_index=0),
+            ]
+        )
 
         # Then delete with disabled embedding — still works (no embedding needed)
         store_disabled = _make_store(enabled=False, client=client)
@@ -366,10 +365,12 @@ class TestListDocuments:
         """返回列表按字母序排序"""
         client = chromadb.EphemeralClient()
         store = _make_store(enabled=True, client=client)
-        store.add_documents([
-            Chunk(content="Z内容", source="z.txt", chunk_index=0),
-            Chunk(content="A内容", source="a.txt", chunk_index=0),
-        ])
+        store.add_documents(
+            [
+                Chunk(content="Z内容", source="z.txt", chunk_index=0),
+                Chunk(content="A内容", source="a.txt", chunk_index=0),
+            ]
+        )
 
         sources = store.list_documents()
         assert sources == ["a.txt", "z.txt"]
@@ -384,10 +385,12 @@ class TestListDocuments:
         """删除后 list 不再包含该 source"""
         client = chromadb.EphemeralClient()
         store = _make_store(enabled=True, client=client)
-        store.add_documents([
-            Chunk(content="A", source="a.txt", chunk_index=0),
-            Chunk(content="B", source="b.txt", chunk_index=0),
-        ])
+        store.add_documents(
+            [
+                Chunk(content="A", source="a.txt", chunk_index=0),
+                Chunk(content="B", source="b.txt", chunk_index=0),
+            ]
+        )
         store.delete_document("a.txt")
 
         sources = store.list_documents()

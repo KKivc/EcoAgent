@@ -89,9 +89,7 @@ class Chunker:
         content = parse_result.content
 
         # Inline the descriptions by marker
-        content = _IMAGE_MARKER_RE.sub(
-            lambda m: desc_map.get(m.group(1), m.group(0)), content
-        )
+        content = _IMAGE_MARKER_RE.sub(lambda m: desc_map.get(m.group(1), m.group(0)), content)
 
         # ── heading-aware splitting ────────────────────────
         raw_sections = self._split_by_headings(content)
@@ -128,12 +126,12 @@ class Chunker:
         """
         # Regexes matching markdown headings (atx-style).
         # Capture the title text after the heading marker.
-        H1_RE = re.compile(r"^# (.+)$")               # # Title
-        H2_RE = re.compile(r"^## (?!##)(.+)$")        # ## Title (not ####)
-        H3_RE = re.compile(r"^### (?!##)(.+)$")       # ### Title (not #####)
+        H1_RE = re.compile(r"^# (.+)$")  # # Title
+        H2_RE = re.compile(r"^## (?!##)(.+)$")  # ## Title (not ####)
+        H3_RE = re.compile(r"^### (?!##)(.+)$")  # ### Title (not #####)
 
         lines = content.split("\n")
-        sections: list[list[str]] = []       # list of line-collections
+        sections: list[list[str]] = []  # list of line-collections
         section_paths: list[list[str]] = []  # heading_path for each section
         current_lines: list[str] = []
         current_path: list[str] = []
@@ -182,16 +180,16 @@ class Chunker:
                     _flush()
                     title = h2_match.group(1).strip()
                     last_h2_title = title
-                    current_path = (
-                        [last_h1_title, title] if last_h1_title else [title]
-                    )
+                    current_path = [last_h1_title, title] if last_h1_title else [title]
                 elif h3_match:
                     heading_detected = True
                     _flush()
                     title = h3_match.group(1).strip()
                     current_path = (
-                        [last_h2_title, title] if last_h2_title
-                        else [last_h1_title, title] if last_h1_title
+                        [last_h2_title, title]
+                        if last_h2_title
+                        else [last_h1_title, title]
+                        if last_h1_title
                         else [title]
                     )
 
@@ -209,10 +207,12 @@ class Chunker:
                 if len(paragraphs) > 1:
                     return [(p, []) for p in paragraphs]
 
-        return list(zip(
-            ("\n".join(sec).rstrip() for sec in sections),
-            section_paths,
-        ))
+        return list(
+            zip(
+                ("\n".join(sec).rstrip() for sec in sections),
+                section_paths,
+            )
+        )
 
     @staticmethod
     def _count_tokens(text: str) -> int:
@@ -254,9 +254,7 @@ class Chunker:
             )
             if boundary > 0:
                 overlap_text = overlap_text[boundary + 1 :]
-            current_piece = (
-                [overlap_text.strip()] if overlap_text.strip() else []
-            )
+            current_piece = [overlap_text.strip()] if overlap_text.strip() else []
             current_token_count = self._count_tokens(" ".join(current_piece))
 
         for sentence in sentences:

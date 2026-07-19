@@ -26,19 +26,19 @@ Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索
 **Description:** 添加 Neo4j 依赖，创建 docker-compose.yml，实现 GraphStore 封装类，支持实体的增删查和关系查询。
 
 **Acceptance criteria:**
-- [ ] `docker compose up -d` 启动 Neo4j（端口 7687 Bolt + 7474 HTTP）
-- [ ] `GraphStore(uri, user, password)` 成功连接 Neo4j
-- [ ] `upsert_entity(entity_type, name, properties)` 创建或更新节点，返回节点 ID
-- [ ] `upsert_relation(subj_type, subj_name, rel_type, obj_type, obj_name, properties)` 创建关系
-- [ ] `query_entities(entity_type=None, name=None)` 查询匹配实体列表
-- [ ] `query_related(entity_type, name, rel_types=None, depth=1)` 查询关联实体和关系
-- [ ] `close()` 释放连接
-- [ ] `neo4j_uri` 为空时 `_enabled = False`，记录 warning
-- [ ] 连接失败时 `_enabled = False`，所有方法返回 `[]`，不抛异常
-- [ ] 遵循 VLMDescriber 的 graceful degradation 模式
+- [x] `docker compose up -d` 启动 Neo4j（端口 7687 Bolt + 7474 HTTP）
+- [x] `GraphStore(uri, user, password)` 成功连接 Neo4j
+- [x] `upsert_entity(entity_type, name, properties)` 创建或更新节点，返回节点 ID
+- [x] `upsert_relation(subj_type, subj_name, rel_type, obj_type, obj_name, properties)` 创建关系
+- [x] `query_entities(entity_type=None, name=None)` 查询匹配实体列表
+- [x] `query_related(entity_type, name, rel_types=None, depth=1)` 查询关联实体和关系
+- [x] `close()` 释放连接
+- [x] `neo4j_uri` 为空时 `_enabled = False`，记录 warning
+- [x] 连接失败时 `_enabled = False`，所有方法返回 `[]`，不抛异常
+- [x] 遵循 VLMDescriber 的 graceful degradation 模式
 
 **Verification:**
-- [ ] `uv run pytest tests/test_graph_store.py -x -v` 通过
+- [x] `uv run pytest tests/test_graph_store.py -x -v` 通过
 - [ ] 手动验证：`docker compose up -d` → Neo4j Browser localhost:7474 可访问
 
 **Dependencies:** None
@@ -204,4 +204,5 @@ Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索
 
 ## 当前状态
 
-Plan-02 待实现。请审批本计划后开始 Task 2.1。
+- Task 2.1 ✅ (GraphStore + Docker + 配置已完成)
+- Plan-02 其他任务待实现。

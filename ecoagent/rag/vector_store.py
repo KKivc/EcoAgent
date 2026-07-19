@@ -75,16 +75,11 @@ class VectorStore:
         texts = [c.content for c in chunks]
         embeddings = self._embedding_service.embed_batch(texts)
         if not embeddings:
-            logger.warning(
-                "VectorStore.add_documents skipped: EmbeddingService returned empty."
-            )
+            logger.warning("VectorStore.add_documents skipped: EmbeddingService returned empty.")
             return 0
 
         ids = [f"{c.source}::{c.chunk_index}" for c in chunks]
-        metadatas = [
-            {"source": c.source, "chunk_index": c.chunk_index}
-            for c in chunks
-        ]
+        metadatas = [{"source": c.source, "chunk_index": c.chunk_index} for c in chunks]
 
         collection = self._get_collection()
         # 入库
@@ -129,7 +124,7 @@ class VectorStore:
             distance = results["distances"][0][i]
             score = 1.0 / (1.0 + distance)  # L2 distance → [0, 1] score
             meta = results["metadatas"][0][i] if results["metadatas"] else {}
-            
+
             formatted.append(
                 {
                     "content": results["documents"][0][i],

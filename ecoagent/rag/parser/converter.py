@@ -56,9 +56,7 @@ class DocumentConverter(BaseParser):
         )
 
     @staticmethod
-    def _extract_images(
-        file_path: str, ext: str, cache_dir: str = IMAGE_CACHE_DIR
-    ) -> list[dict]:
+    def _extract_images(file_path: str, ext: str, cache_dir: str = IMAGE_CACHE_DIR) -> list[dict]:
         """Extract embedded images from PDF and save as PNG files.
 
         Each image saved to ``{cache_dir}/{sha256}.png`` with content-hash

@@ -197,6 +197,7 @@ class TestRetrieve:
         result = kb_with_data.retrieve("会员权益")
         # Score should be a number like 0.85
         import re
+
         assert re.search(r"\d+\.\d+", result)
 
     def test_retrieve_respects_top_k(self):
@@ -318,7 +319,4 @@ class TestGracefulDegradation:
         kb.ingest_document("tests/fixtures/sample.md")
 
         # Should contain a warning about skipped embedding
-        assert any(
-            "skipped" in rec.message or "disabled" in rec.message
-            for rec in caplog.records
-        )
+        assert any("skipped" in rec.message or "disabled" in rec.message for rec in caplog.records)

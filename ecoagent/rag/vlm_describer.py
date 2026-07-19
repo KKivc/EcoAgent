@@ -112,9 +112,7 @@ class VLMDescriber:
                             {"type": "text", "text": prompt},
                             {
                                 "type": "image_url",
-                                "image_url": {
-                                    "url": f"data:image/png;base64,{b64}"
-                                },
+                                "image_url": {"url": f"data:image/png;base64,{b64}"},
                             },
                         ],
                     }
@@ -164,7 +162,5 @@ class VLMDescriber:
         if self._client is None:
             import openai
 
-            self._client = openai.OpenAI(
-                api_key=self._api_key, base_url=self._base_url
-            )
+            self._client = openai.OpenAI(api_key=self._api_key, base_url=self._base_url)
         return self._client

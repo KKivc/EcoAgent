@@ -33,7 +33,9 @@ class Config:
 
     # Qwen-VL
     qwen_vl_api_key: str = ""
-    qwen_vl_base_url: str = "https://llm-g17ihm9quj4rg5vk.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+    qwen_vl_base_url: str = (
+        "https://llm-g17ihm9quj4rg5vk.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+    )
     qwen_vl_model: str = "qwen-image-2.0-pro-2026-04-22"
 
     # Redis
@@ -68,7 +70,10 @@ def load_config() -> Config:
         reranker_base_url=os.getenv("RERANKER_BASE_URL", "https://api.siliconflow.cn/v1"),
         reranker_model=os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3"),
         qwen_vl_api_key=os.getenv("DASHSCOPE_API_KEY", ""),
-        qwen_vl_base_url=os.getenv("QWEN_VL_BASE_URL", "https://llm-g17ihm9quj4rg5vk.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"),
+        qwen_vl_base_url=os.getenv(
+            "QWEN_VL_BASE_URL",
+            "https://llm-g17ihm9quj4rg5vk.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+        ),
         qwen_vl_model=os.getenv("QWEN_VL_MODEL", "qwen-image-2.0-pro-2026-04-22"),
         redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
         neo4j_uri=os.getenv("NEO4J_URI", ""),

@@ -109,9 +109,6 @@ class KBRAG:
             score = r.get("score", 0)
             source = r.get("source", "未知")
             content = r.get("content", "").strip()
-            lines.append(
-                f"[{i}] {source} (匹配度: {score:.2f})\n"
-                f"    {content}\n"
-            )
+            lines.append(f"[{i}] {source} (匹配度: {score:.2f})\n    {content}\n")
 
         return "\n".join(lines)

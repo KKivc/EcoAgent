@@ -121,8 +121,7 @@ class GraphStore:
             (
                 "MATCH (s:Entity {type: $subj_type, name: $subj_name}) "
                 "MATCH (o:Entity {type: $obj_type, name: $obj_name}) "
-                "MERGE (s)-[r:`%s`]->(o) " % relation_type
-                + "SET r += $props"
+                "MERGE (s)-[r:`%s`]->(o) " % relation_type + "SET r += $props"
             ),
             subj_type=subject_type,
             subj_name=subject_name,
@@ -174,8 +173,7 @@ class GraphStore:
                 "id": rec["node_id"],
                 "type": rec["type"],
                 "name": rec["name"],
-                "properties": {k: v for k, v in rec["props"].items()
-                              if k not in ("type", "name")},
+                "properties": {k: v for k, v in rec["props"].items() if k not in ("type", "name")},
             }
             for rec in records
         ]
@@ -256,8 +254,7 @@ class GraphStore:
         """
         if not self._uri:
             logger.warning(
-                "NEO4J_URI not set; graph features disabled. "
-                "Set NEO4J_URI env var to enable."
+                "NEO4J_URI not set; graph features disabled. Set NEO4J_URI env var to enable."
             )
         else:
             self._enabled = True
