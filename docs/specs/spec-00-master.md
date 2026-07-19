@@ -90,20 +90,22 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 | **Tools 入口** | ecoagent/tools/__init__.py | 含 `create_registry` + 6 个 functional tools + `TOOL_DEFINITIONS` |
 | **Parser 接口** | ecoagent/rag/parser/base.py | BaseParser / ParseResult |
 | **Parser 实现** | ecoagent/rag/parser/converter.py + base.py + _table_utils.py | **MarkItDown 统一转换器**（替换三套旧 Parser） |
-| **全部测试** | tests/*.py | 22 个测试文件 |
+| **Chunker** | ecoagent/rag/chunker.py | 标题结构感知的 Chunker（heading_path + VLM 描述注入） |
+| **EmbeddingService** | ecoagent/rag/embedding.py | OpenAI 兼容的文本嵌入服务 |
+| **VectorStore** | ecoagent/rag/vector_store.py | ChromaDB 向量存储（add/query/delete/list） |
+| **KBRAG 管线** | ecoagent/rag/kb_rag.py | 端到端 RAG：converter → chunker → embedding → vector_store |
+| **VLMDescriber** | ecoagent/rag/vlm_describer.py | Qwen-VL 图片描述（API key 缺失时 graceful skip） |
+| **全部测试** | tests/*.py | 27 个测试文件 |
 
 ### ⬜ 未实现模块（按优先级）
 
 | 模块 | 文件/说明 | 前置 |
 |---|---|---|
 | **Parser 重构** | converter.py (MarkItDown) + _table_utils.py | ✅ Task 1.2-1.3 完成，三套旧 Parser 已删除 |
-| **Chunker** | ecoagent/rag/chunker.py | Parser |
-| **Embedding** | ecoagent/rag/embedding.py | Config (已有) |
-| **VectorStore** | ecoagent/rag/vector_store.py | Embedding + Chunker |
-| **GraphStore** | ecoagent/rag/graph_store.py + docker-compose.yml | Neo4j 依赖 |
-| **EntityExtractor** | ecoagent/rag/extractor.py | LLMClient + Chunker |
-| **Retriever** | ecoagent/rag/retriever.py (BM25+向量+RRF+Rerank) | VectorStore + Embedding |
-| **KBRAG** | ecoagent/rag/kb_rag.py | 以上全部 |
+| **GraphStore** | ecoagent/rag/graph_store.py + docker-compose.yml | Neo4j 依赖 (Plan-02) |
+| **EntityExtractor** | ecoagent/rag/extractor.py | LLMClient + Chunker (Plan-02) |
+| **Retriever** | ecoagent/rag/retriever.py (BM25+向量+RRF+Rerank) | VectorStore + Embedding (Plan-02) |
+| **KBRAG** | ecoagent/rag/kb_rag.py | 以上全部 (Plan-02) |
 | **Supervisor 升级** | ecoagent/agent/state.py + graph.py + supervisor.py + agents/ | 当前是单 Agent |
 | **Agent Checkpoint** | LangGraph MemorySaver (SQLite) | Agent 引擎 |
 | **FastAPI 后端** | ecoagent/api/main.py + schemas.py + routes | Agent + RAG |
@@ -183,11 +185,11 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 │  │✅ Membership │  │             │  └──────────────────┘       │
 │  └──────────────┘  └─────────────┘                             │
 │  ┌──────────────┐  ┌──────────────────────────────────────┐    │
-│  │PromptManager │  │  RAG Pipeline                         │    │
-│  │✅ router.md  │  │  ⬜ MarkItDown │ ⬜ Chunker            │    │
-│  │✅ product.md │  │  ⬜ Embedding  │ ⬜ VectorStore        │    │
-│  │✅ order.md   │  │  ⬜ Retriever  │ ⬜ GraphStore         │    │
-│  │✅ policy.md  │  │  ⬜ KBRAG                              │    │
+│  │PromptManager │  │  RAG Pipeline (Plan-01 ✅)             │    │
+│  │✅ router.md  │  │  ✅ MarkItDown │ ✅ Chunker            │    │
+│  │✅ product.md │  │  ✅ Embedding  │ ✅ VectorStore        │    │
+│  │✅ order.md   │  │  ✅ KBRAG      │ ⬜ Retriever          │    │
+│  │✅ policy.md  │  │  ⬜ GraphStore                         │    │
 │  │✅ eval.md    │  └──────────────────────────────────────┘    │
 │  └──────────────┘                                              │
 │                                                                  │
@@ -196,11 +198,11 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 ┌──────────────────▼──────────────────────────────────────────────┐
 │  Data Layer                                                      │
 │  ┌──────────────┐  ┌──────────────────────┐  ┌──────────────┐  │
-│  │ SQLite ✅    │  │ ChromaDB ⬜          │  │ Neo4j ⬜     │  │
+│  │ SQLite ✅    │  │ ChromaDB ✅          │  │ Neo4j ⬜     │  │
 │  │ products     │  │ user_profiles        │  │ Products     │  │
 │  │ orders       │  │ user_facts           │  │ Categories   │  │
 │  │ users        │  │ kb_documents         │  │ Policies     │  │
-│  │ logistics    │  │ (需集成到 KBRAG)      │  │ (需 Docker)  │  │
+│  │ logistics    │  │ (KBRAG ✅ 已集成)  │  │ (需 Docker)  │  │
 │  │ categories   │  └──────────────────────┘  └──────────────┘  │
 │  └──────────────┘                                               │
 └─────────────────────────────────────────────────────────────────┘

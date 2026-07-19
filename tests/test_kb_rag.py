@@ -227,8 +227,7 @@ class TestRetrieve:
 
         result = kb.retrieve("不存在的查询")
         assert isinstance(result, str)
-        # Should say "no results" or similar
-        assert "无" in result or "no" in result.lower() or "没有" in result or len(result) > 0
+        assert "未检索到相关结果" in result
 
 
 # ── Slice 3: Graceful degradation + edge cases ──────────

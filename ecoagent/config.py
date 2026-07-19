@@ -33,11 +33,16 @@ class Config:
 
     # Qwen-VL
     qwen_vl_api_key: str = ""
-    qwen_vl_base_url: str = ""
-    qwen_vl_model: str = "qwen-vl-max"
+    qwen_vl_base_url: str = "https://llm-g17ihm9quj4rg5vk.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+    qwen_vl_model: str = "qwen-image-2.0-pro-2026-04-22"
 
     # Redis
     redis_url: str = "redis://localhost:6379/0"
+
+    # Neo4j
+    neo4j_uri: str = ""
+    neo4j_user: str = "neo4j"
+    neo4j_password: str = "ecoagent2024"
 
     # ChromaDB
     chroma_path: str = "data/chromadb"
@@ -62,10 +67,13 @@ def load_config() -> Config:
         reranker_api_key=os.getenv("SILICONFLOW_API_KEY", ""),
         reranker_base_url=os.getenv("RERANKER_BASE_URL", "https://api.siliconflow.cn/v1"),
         reranker_model=os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3"),
-        qwen_vl_api_key=os.getenv("QWEN_VL_API_KEY", ""),
-        qwen_vl_base_url=os.getenv("QWEN_VL_BASE_URL", ""),
-        qwen_vl_model=os.getenv("QWEN_VL_MODEL", "qwen-vl-max"),
+        qwen_vl_api_key=os.getenv("DASHSCOPE_API_KEY", ""),
+        qwen_vl_base_url=os.getenv("QWEN_VL_BASE_URL", "https://llm-g17ihm9quj4rg5vk.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"),
+        qwen_vl_model=os.getenv("QWEN_VL_MODEL", "qwen-image-2.0-pro-2026-04-22"),
         redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+        neo4j_uri=os.getenv("NEO4J_URI", ""),
+        neo4j_user=os.getenv("NEO4J_USER", "neo4j"),
+        neo4j_password=os.getenv("NEO4J_PASSWORD", "ecoagent2024"),
         chroma_path=os.getenv("CHROMA_PATH", "data/chromadb"),
         database_url=os.getenv("DATABASE_URL", "sqlite+aiosqlite:///data/ecoagent.db"),
     )

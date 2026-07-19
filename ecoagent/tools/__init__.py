@@ -38,6 +38,8 @@ __all__ = [
     "get_user_orders",
     "cancel_order",
     "get_user_membership",
+    "kb_search",
+    "logistics_track",
 ]
 
 
@@ -168,6 +170,35 @@ TOOL_DEFINITIONS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "kb_search",
+            "description": "从知识库中检索相关信息，如退换货政策、配送说明、会员权益、FAQ、商品规格等",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "搜索查询语句"},
+                    "top_k": {"type": "integer", "description": "返回结果数量"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "logistics_track",
+            "description": "查询物流信息，支持按订单号或运单号查询",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "order_no": {"type": "string", "description": "订单号"},
+                    "tracking_no": {"type": "string", "description": "运单号"},
+                },
+            },
+        },
+    },
 ]
 
 
@@ -254,3 +285,23 @@ async def get_user_membership(
         return None
 
     return {"user_id": user.id, "level": user.level}
+
+
+async def kb_search(
+    session: AsyncSession,
+    query: str,
+    top_k: int = 3,
+) -> str:
+    """从知识库中检索相关信息（session 参数为兼容 agent 接口保留）。"""
+    tool = KBSearchTool()
+    return await tool.execute(query=query, top_k=top_k)
+
+
+async def logistics_track(
+    session: AsyncSession,
+    order_no: str | None = None,
+    tracking_no: str | None = None,
+) -> str:
+    """查询物流信息（session 参数为兼容 agent 接口保留）。"""
+    tool = LogisticsTrackTool()
+    return await tool.execute(order_no=order_no, tracking_no=tracking_no)

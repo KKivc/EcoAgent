@@ -19,6 +19,8 @@ from ecoagent.tools import (
     get_product_detail,
     get_user_membership,
     get_user_orders,
+    kb_search,
+    logistics_track,
     search_products,
 )
 
@@ -43,6 +45,8 @@ _TOOL_FUNCTIONS: dict[str, Any] = {
     "get_user_orders": get_user_orders,
     "cancel_order": cancel_order,
     "get_user_membership": get_user_membership,
+    "kb_search": kb_search,
+    "logistics_track": logistics_track,
 }
 
 

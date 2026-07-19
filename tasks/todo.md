@@ -1,139 +1,207 @@
-# Todo: Plan-01 详细任务
+# Todo: Plan-02 详细任务
 
-Plan-01 目标：搭建 RAG 基础设施，实现上传文档 → 解析 → 切分 → 向量化 → 检索的完整链路。
+Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索，提升 KBRAG 检索质量和可解释性。
 
 **范围边界**：
-- BM25 / Reranker 推迟到 Plan-02
-- Neo4j 知识图谱推迟到 Plan-02
 - 不做 Agent 集成（Plan-03）
+- EntityExtractor schema 固定 5 实体 4 关系，不扩展
+- Neo4j 不可用时全部 graceful skip，不阻碍核心流程
 
 每个任务要求：改动不超过 5 个文件，有明确验收标准，能独立验证。
 
 ---
 
-## 替换 Parser 为 MarkItDown
-
-- [x] Task 1.1: 添加 markitdown 依赖
-  - Acceptance: `uv sync` 安装成功；`import markitdown` 可导入
-  - Verify: `uv run python -c "import markitdown; print(markitdown.__version__)"` 打印版本号
-  - Files: `pyproject.toml`
-
-- [x] Task 1.2: 实现 DocumentConverter
-  - Acceptance: 
-    - `DocumentConverter(BaseParser).parse(file_path)` 返回 `ParseResult`
-    - `ParseResult.content` 输出 Markdown 格式文本（保留 `# - >` 标记）
-    - `ParseResult.tables` 正确提取表格结构
-    - PDF 图片提取为占位列表
-    - 复用现有 `_extract_tables` / `_parse_table` / `_split_table_row`
-  - Verify: `uv run python -c "from ecoagent.rag.parser import create_parser; p=create_parser('test.md'); print(p.parse('tests/fixtures/sample.md'))"` 返回非空 ParseResult
-  - Files: `ecoagent/rag/parser/converter.py`（新）, `ecoagent/rag/parser/__init__.py`（改）
-
-- [x] Task 1.3: 删除旧 Parser，更新工厂
-  - Acceptance: 
-    - `create_parser('.md')` / `create_parser('.pdf')` / `create_parser('.docx')` 全部返回 DocumentConverter
-    - 旧文件（markdown_parser.py / pdf_parser.py / docx_parser.py）已删除
-    - `create_parser('.txt')` 仍抛出 `ValueError`（不支持）
-  - Verify: `uv run pytest tests/test_parser_markdown.py tests/test_parser_pdf.py tests/test_parser_docx.py -x -v` 全部通过
-  - Files: 删除 `ecoagent/rag/parser/markdown_parser.py`, `pdf_parser.py`, `docx_parser.py`
-
-- [x] Task 1.4: PDF 图片提取→本地缓存 + Chunker VLM 描述注入
-  - 背景: 当前 `_extract_images` 仅记录图片数量/页号占位（`description: ""`），
-    未经语义描述的图片在 embedding 阶段是噪声。此任务实现方案 B：
-    Parser 阶段将图片像素存为本地缓存，Chunker 阶段调用 VLM 生成描述并注入 Chunk。
-  - Acceptance:
-    - `_extract_images` 迭代 PDF **所有页面**（修复旧版 `doc[0]` bug），记录 1-based 页号
-    - Parser 阶段: 用 `pymupdf` 提取图片像素 → 保存到 `data/images/{sha256}.png`
-      （content hash 去重，同名文件不重复写入）
-    - Chunker 阶段: 对 ParseResult.images 中未描述的图片调用 Qwen-VL API
-      生成文本描述；注入到对应 Chunk.content（替换 `[image]` 占位符）
-    - Embedding 时图片区域携带语义，而非空串
-    - Qwen-VL API key 未配置时 graceful skip，记录警告
-  - Verify: `uv run pytest tests/test_parser_pdf.py -x -v` 通过 +
-    手动检查 `data/images/` 下生成 `.png` 文件
-  - Files: `ecoagent/rag/parser/converter.py`（改）, `ecoagent/rag/chunker.py`（新/改）
-
----
-
-## Chunker
-
-- [x] Task 2.1: 实现标题结构感知 Chunker
-  - Acceptance:
-    - `Chunker.chunk(parse_result, source)` → `list[Chunk]`
-    - `Chunk` 含 content / source / chunk_index / heading_path / metadata
-    - 按 `##` / `###` 标题切分，heading_path 记录层级路径
-    - 代码块内的 `#` 不被误识别为标题
-    - 表格整体保持在一个 Chunk 内
-    - 无标题文档兜底：段落 → 句子
-    - max_chunk_size=1000 tokens, overlap=200 tokens（仅大块兜底时）
-    - **图片标记处理**：`[image_{sha256[:8]}]` 标记目前全部追加在
-      content 末尾，不反映图片在原文位置。Chunker 需要：
-      1. 检测 `[image_*]` 并将其保留在所在 Chunk 内
-      2. 当前无法精确定位图片归属段落——先保持标记在 Chunk content
-         末尾，VLM 注入描述时替换标记文本
-      3. 若后续 MarkItDown 在 content 中保留 `[image]` 位置标记，
-         则改为按位置注入
-  - Verify: `uv run pytest tests/test_chunker.py -x -v` 通过
-  - Files: `ecoagent/rag/chunker.py`（新）, `tests/test_chunker.py`（新）
-
----
-
-## Embedding + VectorStore
-
-- [x] Task 3.1: 实现 EmbeddingService
-  - Acceptance:
-    - `embed(text)` → `list[float]`
-    - `embed_batch(texts)` → `list[list[float]]`
-    - 独立 OpenAI 客户端（从 Config 读取 embedding_api_key/base_url/model）
-    - 同步实现（不用 async）
-  - Verify: `uv run pytest tests/test_embedding.py -x -v` 通过
-  - Files: `ecoagent/rag/embedding.py`（新）, `tests/test_embedding.py`（新）
-
-- [x] Task 3.2: 实现 ChromaDB VectorStore
-  - Acceptance:
-    - `add_documents(chunks)` → int（写入数）
-    - `delete_document(source)` → None
-    - `query(query, top_k=5)` → `[{content, score, source, chunk_index, metadata}]`
-    - `list_documents()` → `list[str]`
-    - 持久化路径从 Config.chroma_path 读取
-  - Verify: `uv run pytest tests/test_vector_store.py -x -v` 通过
-  - Files: `ecoagent/rag/vector_store.py`（新）, `tests/test_vector_store.py`（新）
-
----
-
-## KBRAG 管线
-
-- [x] Task 4.1: 实现 KBRAG 端到端管线
-  - Acceptance:
-    - `ingest_document(file_path)` → dict（含 filename, chunk_count）
-    - `retrieve(query, top_k=5)` → str（格式化的检索结果文本）
-    - 流程：converter → chunker → embedding → vector_store
-    - Embedding API key 未配置时 graceful skip，记录警告
-  - Verify: `uv run pytest tests/test_kb_rag.py -x -v` 通过
-  - Files: `ecoagent/rag/kb_rag.py`（新）, `tests/test_kb_rag.py`（新）
-
-- [x] Task 4.2: 更新 `ecoagent/rag/__init__.py` 导出 + 全量回归
-  - Acceptance:
-    - 导出 KBRAG / Chunker / EmbeddingService / VectorStore
-    - `uv run pytest tests/ -x -v` 全部通过
-    - `uv run ruff check .` 0 errors
-  - Files: `ecoagent/rag/__init__.py`（改）
-
----
-
-## 依赖顺序
+## 依赖关系
 
 ```
-1.1 → 1.2 → 1.3
-           ↓
-2.1
-           ↓
-3.1 → 3.2
-           ↓
-4.1 → 4.2
+2.1 ──→ 2.2 ──┐
+                ├──→ 2.4 ──→ 2.5
+2.3 ───────────┘
 ```
+
+---
+
+## Task 2.1: Neo4j GraphStore + Docker + 配置
+
+**Description:** 添加 Neo4j 依赖，创建 docker-compose.yml，实现 GraphStore 封装类，支持实体的增删查和关系查询。
+
+**Acceptance criteria:**
+- [ ] `docker compose up -d` 启动 Neo4j（端口 7687 Bolt + 7474 HTTP）
+- [ ] `GraphStore(uri, user, password)` 成功连接 Neo4j
+- [ ] `upsert_entity(entity_type, name, properties)` 创建或更新节点，返回节点 ID
+- [ ] `upsert_relation(subj_type, subj_name, rel_type, obj_type, obj_name, properties)` 创建关系
+- [ ] `query_entities(entity_type=None, name=None)` 查询匹配实体列表
+- [ ] `query_related(entity_type, name, rel_types=None, depth=1)` 查询关联实体和关系
+- [ ] `close()` 释放连接
+- [ ] `neo4j_uri` 为空时 `_enabled = False`，记录 warning
+- [ ] 连接失败时 `_enabled = False`，所有方法返回 `[]`，不抛异常
+- [ ] 遵循 VLMDescriber 的 graceful degradation 模式
+
+**Verification:**
+- [ ] `uv run pytest tests/test_graph_store.py -x -v` 通过
+- [ ] 手动验证：`docker compose up -d` → Neo4j Browser localhost:7474 可访问
+
+**Dependencies:** None
+
+**Files likely touched:**
+- `pyproject.toml` — `+ "neo4j>=5.0"`
+- `docker-compose.yml` — 新建，含 Neo4j 和 Redis 服务
+- `ecoagent/config.py` — `+ neo4j_uri`, `neo4j_user`, `neo4j_password` 字段
+- `.env.example` — `+ NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`
+- `ecoagent/rag/graph_store.py` — 新建
+- `tests/test_graph_store.py` — 新建
+
+**Estimated scope:** Medium (4 文件 + 1 docker-compose + 1 test)
+
+---
+
+## Task 2.2: EntityExtractor — LLM 实体关系提取
+
+**Description:** 基于 LLMClient 从文档 Chunks 中提取预定义的 5 类实体和 4 类关系。
+
+**Acceptance criteria:**
+- [ ] `EntityExtractor(llm_client)` 接收 `LLMClient` 实例
+- [ ] `async extract(chunks)` → `tuple[list[dict], list[dict]]`
+  - entities: `[{"type": "Product", "name": "iPhone 15", "properties": {}}, ...]`
+  - relations: `[{"subject_type": "Product", "subject_name": "iPhone 15", "type": "BELONGS_TO", "object_type": "Category", "object_name": "手机"}, ...]`
+- [ ] 仅提取 5 个预定义实体类型（Product, Category, Policy, Brand, Action）
+- [ ] 仅提取 4 个预定义关系类型（BELONGS_TO, HAS_POLICY, RELATED_TO, REQUIRES）
+- [ ] 提取使用 `config.llm_*` 的 LLM（与 Agent 共享）
+- [ ] LLM API key 未配置时 graceful skip，返回 `([], [])`
+- [ ] LLM 返回 JSON 解析失败时返回 `([], [])`，不抛异常
+- [ ] 多个 Chunks 聚合提取，避免单 chunk 信息不足
+- [ ] 去重：同一文件重复出现的相同实体只保留一个
+
+**Verification:**
+- [ ] `uv run pytest tests/test_extractor.py -x -v` 通过
+
+**Dependencies:** Task 2.1（需理解 entity schema，但可独立测试）
+
+**Files likely touched:**
+- `ecoagent/rag/extractor.py` — 新建
+- `ecoagent/rag/__init__.py` — `+ EntityExtractor` 导出
+- `tests/test_extractor.py` — 新建
+
+**Estimated scope:** Medium (2 文件 + 1 test)
+
+---
+
+## Task 2.3: Retriever — BM25(jieba) + 向量 + RRF + Reranker
+
+**Description:** 实现混合检索器，组合向量检索和 BM25 稀疏检索，RRF 融合 + Reranker 重排。
+
+**Acceptance criteria:**
+- [ ] `Retriever(vector_store, embedding_service, reranker_cfg=None)` 初始化
+- [ ] `add_chunks(chunks)` 传入 Chunk 列表，更新 BM25 索引
+- [ ] `retrieve(query, top_k=5)` 返回 `list[dict]`（同 VectorStore.query 格式）
+
+**检索流程：**
+1. 向量检索：`vector_store.query(query, top_k=10)`
+2. BM25 检索：jieba 分词 + `BM25Okapi` 懒构建索引，返回 top 15
+3. RRF 融合：`score = 1 / (60 + rank_vec) + 1 / (60 + rank_bm25)`，去重
+4. RRF 后取 top 15（删除最低分 10 条噪声）
+5. Reranker：httpx POST 到 `{reranker_base_url}/rerank`，`model=reranker_model`，精排 15→5
+6. 输出 top 5
+
+- [ ] BM25 索引首次查询时懒构建
+- [ ] `add_chunks` 后 BM25 索引自动失效，下次查询重建
+- [ ] Embedding API key 缺失时跳过向量检索（纯 BM25 → Rerank）
+- [ ] Reranker API key 缺失时跳过重排（RRF top 5 直接输出）
+- [ ] 所有组件 disabled 时返回 `[]`
+- [ ] BM25 中文使用 jieba 分词
+
+**Verification:**
+- [ ] `uv run pytest tests/test_retriever.py -x -v` 通过
+
+**Dependencies:** None（可以独立于 Neo4j 开发测试）
+
+**Files likely touched:**
+- `pyproject.toml` — `+ "rank-bm25>=0.2", "jieba>=0.42"`
+- `ecoagent/rag/retriever.py` — 新建
+- `ecoagent/rag/__init__.py` — `+ Retriever` 导出
+- `tests/test_retriever.py` — 新建
+
+**Estimated scope:** Medium (2 文件 + 1 test)
+
+---
+
+### Checkpoint: After Tasks 2.1–2.3
+- [ ] `uv run pytest tests/test_graph_store.py -x -v` 通过
+- [ ] `uv run pytest tests/test_extractor.py -x -v` 通过
+- [ ] `uv run pytest tests/test_retriever.py -x -v` 通过
+- [ ] `uv run ruff check .` 0 errors
+
+---
+
+## Task 2.4: KBRAG 升级 + 图谱混合检索集成
+
+**Description:** 将 GraphStore、EntityExtractor、Retriever 集成到 KBRAG 管线，使检索同时返回文本段和实体关系。
+
+**Acceptance criteria:**
+- [ ] `KBRAG.__init__` 接收可选 `graph_store`, `extractor`, `retriever` 参数
+- [ ] `KBRAG.from_config()` 根据 `config.neo4j_uri` 自动创建/跳过组件
+- [ ] `ingest_document` 在向量存储后：
+  - 调用 `extractor.extract(chunks)` 提取实体关系
+  - 调用 `graph_store.upsert_entity/upsert_relation` 写入图谱
+  - 调用 `retriever.add_chunks(chunks)` 更新 BM25 索引
+  - 返回 `{"filename": ..., "chunk_count": N, "entity_count": M, "relation_count": K}`
+- [ ] `retrieve(query, top_k=5)` 返回格式包含文本段和实体关联
+  ```
+  检索到 N 条相关结果：
+  [1] source.md — 标签 (score)
+      content...
+  
+  关联实体：
+  - 商品「X」→ 归属 → 品类「Y」
+  ```
+- [ ] 所有组件都缺失时行为与 Plan-01 完全一致（向后兼容）
+- [ ] Neo4j 不可用时 `ingest_document` 仍然完成向量存储（不整体失败）
+- [ ] 结果包含来源标签：向量检索 / BM25 检索 / 混合检索
+
+**Verification:**
+- [ ] `uv run pytest tests/test_kb_rag.py -x -v` 新增测试通过
+- [ ] `uv run pytest tests/test_kb_rag.py::TestGracefulDegradation -x -v` 通过
+
+**Dependencies:** Task 2.2 + Task 2.3
+
+**Files likely touched:**
+- `ecoagent/rag/kb_rag.py` — 修改：构造参数、ingest_document、retrieve
+- `ecoagent/rag/__init__.py` — 更新导出
+- `tests/test_kb_rag.py` — 新增集成测试类
+
+**Estimated scope:** Medium (3 files)
+
+---
+
+## Task 2.5: 全量回归 + Spec 更新
+
+**Description:** 全量回归测试，更新 spec/todo 状态，代码格式化。
+
+**Acceptance criteria:**
+- [ ] `uv run pytest tests/ -x -v` 全部通过（含新增 Plan-02 测试）
+- [ ] `uv run ruff check .` 0 errors
+- [ ] `uv run ruff format . --check` 通过
+- [ ] `docs/specs/spec-00-master.md` 更新：
+  - GraphStore / EntityExtractor / Retriever 标记为 ✅
+  - KBRAG 标记为 Plan-02 ✅
+  - ChromaDB 旁边标注 KBRAG 已集成
+- [ ] `tasks/todo.md` 全部标记完成
+
+**Verification:**
+- [ ] 全量 pytest 通过
+- [ ] ruff clean
+
+**Dependencies:** Task 2.4
+
+**Files likely touched:**
+- `docs/specs/spec-00-master.md`
+- `tasks/todo.md`
+- `tasks/plan.md`
+
+**Estimated scope:** Small (3 files)
 
 ---
 
 ## 当前状态
 
-Plan-01 (RAG 基础设施) 全部完成。
+Plan-02 待实现。请审批本计划后开始 Task 2.1。

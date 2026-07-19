@@ -1,161 +1,252 @@
-# Plan: EcoAgent 实现路线图
+# Implementation Plan: Plan-02 — 图谱增强检索
 
-本文件按垂直切片拆分实现计划。每个 Plan 都能独立跑通一个用户可见的闭环。当前聚焦 Plan-01。
+## Overview
 
----
+在 Plan-01（纯向量 RAG）基础上增加三个能力：
+1. **知识图谱（Neo4j）** — 存储商品/品类/政策/品牌/操作实体及其关系
+2. **实体提取（LLM）** — 文档入库时自动提取实体和关系
+3. **混合检索（BM25+向量+RRF+Rerank）** — 提升检索质量
 
-## Plan-01：文档可入可查（核心 RAG）
-
-**目标**：搭建 RAG 基础设施，实现上传文档 → 解析 → 切分 → 向量化 → 检索的完整链路。
-
-**交付物**：
-- MarkItDown 统一文档解析器（替换三套旧 Parser）
-- 标题结构感知的 Chunker
-- EmbeddingService + ChromaDB VectorStore
-- KBRAG 管线：ingest_document + retrieve
-- 三种格式的解析测试回归通过
-
-**验收标准**：
-- `KBRAG.ingest("policy.md")` → 成功写入 ChromaDB
-- `KBRAG.retrieve("退货政策")` → 返回相关 Chunks
-- `uv run pytest tests/test_parser_*.py -x -v` 全部通过
-- ruff clean
-
-**范围边界**：
-- BM25 / Reranker 推迟到 Plan-02
-- Neo4j 知识图谱推迟到 Plan-02
-- 不做 Agent 集成（Plan-03）
+使 `KBRAG.retrieve("华为手机")` 同时返回文本段和实体关联信息。
 
 ---
 
-## Plan-02：图谱增强检索
+## Architecture Decisions
 
-**目标**：在向量检索基础上增加实体知识图谱和 BM25 混合检索。
+### 1. GraphStore 遵循现有 graceful degradation 模式
+- 同 VLMDescriber：`neo4j_uri` 为空或在连接失败时设置 `_enabled=False`
+- 所有方法在 disabled 状态下返回空结果（`[]`），记录警告
+- 构造函数不做网络操作，Neo4j 连接延迟到第一次操作
 
-**交付物**：
-- Neo4j GraphStore（Docker Compose）
-- EntityExtractor（LLM 实体关系提取）
-- Retriever（向量 + BM25 + RRF + Reranker）
-- KBRAG 升级（集成图谱和混合检索）
+### 2. EntityExtractor 使用 LLM `chat()` + JSON 提示
+- 不使用 `chat_with_tools`（实体提取是纯生成任务，不需要工具调用）
+- 固定 5 实体 × 4 关系 schema，在 system prompt 中定义
+- 提取结果解析为 `(entities: list[dict], relations: list[dict])`
+- async（LLMClient 是 async）
 
-**验收标准**：
-- `KBRAG.retrieve("华为手机")` 同时返回文本段 + 实体关联
-- Neo4j 关闭时检索不崩溃
-- 混合检索结果与纯向量结果不同（排序更优）
+### 3. Retriever 采用组合模式
+- 向量搜索委托给现有的 `VectorStore.query()`，召回 **top 10**
+- BM25 使用 `rank-bm25` 库 + **jieba 分词**，召回 **top 15**
+- RRF：`score = 1 / (k + rank)`，k=60，去重合并 **25 条**
+- RRF 后删除最低分 10 条，保留 **15 条**送 Reranker
+- Reranker：httpx POST 到 siliconflow rerank API，精排 **15 → 5 条**
+- 最终输出 top 5；任一组件不可用时 graceful skip
 
-**范围边界**：
-- 不做 Agent 集成（Plan-03）
-- EntityExtractor schema 固定 5 实体 4 关系，不扩展
+### 4. KBRAG 扩展保持完全向后兼容
+- `graph_store`、`extractor`、`retriever` 都是可选参数，默认 None
+- `from_config()` 在 `neo4j_uri` 为空时不创建这些组件
+- 组件不存在时回退为纯向量行为（Plan-01 行为不变）
 
----
+### 5. Entity/Relation Schema（固定，不扩展）
 
-## Plan-03：Agent 用 RAG 回答
+| 实体类型 | 说明 | 示例 |
+|----------|------|------|
+| `Product` | 商品 | iPhone 15, 华为 Mate 60 |
+| `Category` | 品类 | 手机, 笔记本电脑 |
+| `Policy` | 政策规则 | 7天无理由退货, 会员折扣 |
+| `Brand` | 品牌 | Apple, 华为 |
+| `Action` | 操作/流程 | 退货流程, 退款流程 |
 
-**目标**：当前单 Agent 能基于知识库内容回答政策/权益类问题。
-
-**交付物**：
-- KBSearchTool 对接真实 KBRAG
-- Agent 集成 RAG 工具走通
-- 回归测试覆盖 RAG 场景
-
-**验收标准**：
-- Agent 回答"退货政策是什么"引用 RAG 结果
-- `uv run pytest tests/test_agent.py -x -v` 回归通过
-
-**范围边界**：
-- 不升级 Supervisor 模式（Plan-04）
-- 直接用当前单 Agent ReAct
-
----
-
-## Plan-04：多步推理（Supervisor 升级）
-
-**目标**：从单 Agent 升级为 Supervisor 模式，支持多步推理 + Checkpoint 中断恢复。
-
-**交付物**：
-- AgentState 扩展
-- 三个 Worker Agent（Product / Order / Policy）
-- Supervisor Node（LLM 循环决策）
-- LangGraph Checkpoint（SQLite 持久化）
-- Graph 组装 + 兼容层
-
-**验收标准**：
-- "iPhone15 降价了能退差价吗" 4 轮多步推理走通
-- 同 session_id 第二次对话恢复历史
-- 超过 10 轮强制结束
-- 已有 Agent 测试回归通过
-
-**范围边界**：
-- 保留 CustomerServiceAgent 接口兼容
-- 不实现 API（Plan-05）
+| 关系类型 | 主语 | 宾语 | 示例 |
+|----------|------|------|------|
+| `BELONGS_TO` | Product | Category | iPhone 15 → 手机 |
+| `HAS_POLICY` | Product/Category | Policy | 手机 → 7天无理由退货 |
+| `RELATED_TO` | Product | Product | iPhone 15 → MagSafe 充电器 |
+| `REQUIRES` | Action | Policy/Product | 退货流程 → 商品完好 |
 
 ---
 
-## Plan-05：API 化
+## Task List
 
-**目标**：所有功能通过 HTTP API 暴露。
+### Phase 1: Foundation
 
-**交付物**：
-- FastAPI 骨架（main.py + schemas + CORS）
-- POST /api/agent/chat + GET /api/trace/{id}
-- POST /api/eval/run + GET /api/eval/metrics
-- POST /api/kb/upload + GET /api/kb/documents
-- GET /api/settings
+#### Task 2.1: Neo4j GraphStore + Docker + 配置
 
-**验收标准**：
-- `curl POST /api/agent/chat -d '{"query":"你好"}'` 返回 200
-- `curl POST /api/kb/upload -F "file=@policy.md"` 返回 chunk_count > 0
+**Description:** 添加 Neo4j 依赖，创建 docker-compose.yml，实现 GraphStore 封装类。
 
----
+**Acceptance criteria:**
+- [ ] `docker compose up -d` 启动 Neo4j 容器
+- [ ] `GraphStore(uri, user, password)` 成功连接到 Neo4j
+- [ ] `upsert_entity("Product", "iPhone 15", {"price": 6999})` 创建/更新节点
+- [ ] `upsert_relation("Product", "iPhone 15", "BELONGS_TO", "Category", "手机")` 创建关系
+- [ ] `query_entities("Product", name="iPhone 15")` 返回匹配实体
+- [ ] `query_related("Product", "iPhone 15")` 返回关联实体和关系
+- [ ] `neo4j_uri` 为空时 graceful skip，记录 warning
+- [ ] 连接失败时 graceful skip，记录 warning，不抛异常
+- [ ] `close()` 释放连接
 
-## Plan-06：可视化（Streamlit UI）
+**Files likely touched:**
+- `pyproject.toml`（+ `neo4j` 依赖）
+- `docker-compose.yml`（新建）
+- `ecoagent/config.py`（+ `neo4j_uri/user/password` 字段）
+- `.env.example`（+ Neo4j 配置项）
+- `ecoagent/rag/graph_store.py`（新建）
+- `tests/test_graph_store.py`（新建）
 
-**目标**：完整 Web Demo 可操作。
-
-**交付物**：
-- Chat UI + Live Dissect（架构图动态高亮）
-- Trace Dashboard（Flamegraph + 步骤详情）
-- Metrics Dashboard（基础统计指标面板）
-- Knowledge Base 页面（上传/列表/检索）
-- Settings 页面
-
-**验收标准**：
-- 手动走通：上传文档 → 对话问 RAG 问题 → 看 Trace → 看指标面板
+**Estimated scope:** Medium (4 files + 1 new + 1 test file)
 
 ---
 
-## Plan-07：打磨
+#### Task 2.2: EntityExtractor — LLM 实体关系提取
 
-**目标**：项目可展示。
+**Description:** 基于 LLMClient 从文档 Chunks 中提取预定义实体和关系。
 
-**交付物**：
-- 4 个 ADR 文档
-- README（架构图 + 快速开始）
-- Demo GIF 录制
-- 全量测试 + ruff clean
+**Acceptance criteria:**
+- [ ] `EntityExtractor(llm_client)` 初始化
+- [ ] `extract(chunks: list[Chunk])` → `(entities, relations)`
+- [ ] 每个 entity 结构：`{"type": "Product", "name": "iPhone 15", "properties": {...}}`
+- [ ] 每个 relation 结构：`{"subject_type": "Product", "subject_name": "iPhone 15", "type": "BELONGS_TO", "object_type": "Category", "object_name": "手机", "properties": {...}}`
+- [ ] 只为匹配的实体类型/关系类型提取
+- [ ] LLM API key 未配置时 graceful skip，返回 `([], [])`
+- [ ] LLM 返回格式异常时优雅降级，不抛异常
+- [ ] 使用 `config.llm_*` 配置（与 Agent 共用 LLM）
 
-**验收标准**：
-- `uv run pytest && uv run ruff check .` 干净
-- GitHub README 预览正常
+**Files likely touched:**
+- `ecoagent/rag/extractor.py`（新建）
+- `ecoagent/rag/__init__.py`（+ 导出）
+- `tests/test_extractor.py`（新建）
+
+**Estimated scope:** Medium (2 files + 1 test)
 
 ---
 
-## 依赖关系
+#### Task 2.3: Retriever — BM25 + 向量 + RRF + Reranker
+
+**Description:** 实现混合检索器，组合向量检索和 BM25 稀疏检索。
+
+**Acceptance criteria:**
+- [ ] `Retriever(vector_store, embedding_service, reranker_cfg=None)` 初始化
+- [ ] `add_chunks(chunks)` 更新 BM25（jieba 分词）索引
+- [ ] `retrieve(query, top_k=5)` 返回 `[{content, score, source, chunk_index, metadata}, ...]`
+
+**检索管线：**
+1. 向量检索 → **top 10**
+2. BM25 检索（jieba 分词 + BM25Okapi） → **top 15**
+3. RRF 融合 25 条 → 保留 **top 15**（删最低分 10 条）
+4. Reranker（siliconflow `POST /rerank`）精排 **15 → 5 条**
+5. 输出 top 5
+
+- [ ] BM25 索引首次查询时懒构建
+- [ ] RRF：`score = 1 / (60 + rank)`，无加权偏置
+- [ ] Embedding API key 缺失时跳过向量检索（纯 BM25 → Rerank）
+- [ ] Reranker API key 缺失时跳过重排（RRF top 5 直接输出）
+- [ ] 全部组件 disabled 时返回 `[]`
+- [ ] 结果按最终得分降序排列
+
+**Files likely touched:**
+- `pyproject.toml`（+ `rank-bm25` 依赖）
+- `ecoagent/rag/retriever.py`（新建）
+- `ecoagent/rag/__init__.py`（+ 导出）
+- `tests/test_retriever.py`（新建）
+
+**Estimated scope:** Medium (2 files + 1 test)
+
+---
+
+### Checkpoint: After Tasks 2.1–2.3
+- [ ] `uv run pytest tests/test_graph_store.py -x -v` 通过
+- [ ] `uv run pytest tests/test_extractor.py -x -v` 通过
+- [ ] `uv run pytest tests/test_retriever.py -x -v` 通过
+- [ ] `uv run ruff check .` 0 errors
+
+---
+
+### Phase 2: Integration
+
+#### Task 2.4: KBRAG 升级 + 图谱集成
+
+**Description:** 将 GraphStore、EntityExtractor、Retriever 集成到 KBRAG 管线。
+
+**Acceptance criteria:**
+- [ ] `KBRAG.__init__` 接收可选 `graph_store`、`extractor`、`retriever` 参数
+- [ ] `from_config()` 根据 `neo4j_uri` 配置自动创建/跳过组件
+- [ ] `ingest_document` 在向量存储后提取实体并写入 Neo4j
+- [ ] `retrieve(query, top_k=5)` 返回格式包含：文本段 + 实体关联
+- [ ] Neo4j 不可用时 retrieve 回退为纯向量检索（不崩溃）
+- [ ] 返回结果包含来源标注（向量 vs BM25 vs 图谱）
+- [ ] 现有 Plan-01 测试全部通过（向后兼容）
+
+**Integration details:**
+
+KBRAG 升级后 `retrieve()` 返回格式示例：
+```
+检索到 3 条相关结果：
+
+[1] return_policy.md — 向量检索 (0.92)
+    自签收之日起7天内可申请无理由退货
+
+[2] return_policy.md — 混合检索 (0.85)
+    退货商品需保持包装完好
+
+关联实体：
+- 商品「iPhone 15」→ 归属 → 品类「手机」
+- 品类「手机」→ 适用政策 → 政策「7天无理由退货」
+```
+
+**Files likely touched:**
+- `ecoagent/rag/kb_rag.py`（修改）
+- `ecoagent/rag/__init__.py`（更新导出）
+- `tests/test_kb_rag.py`（新增测试类）
+
+**Estimated scope:** Medium (3 files)
+
+---
+
+### Phase 3: Verification
+
+#### Task 2.5: 全量回归 + Spec 更新
+
+**Description:** 全量测试回归，更新 spec checkbox，代码格式化。
+
+**Acceptance criteria:**
+- [ ] `uv run pytest tests/ -x -v` 全部通过
+- [ ] `uv run ruff check .` 0 errors
+- [ ] `uv run ruff format .` 通过
+- [ ] `docs/specs/spec-00-master.md` 更新 Plan-02 模块为 ✅
+- [ ] `tasks/todo.md` 标记 Plan-02 完成
+- [ ] `tasks/plan.md` 更新状态
+
+**Files likely touched:**
+- `docs/specs/spec-00-master.md`
+- `tasks/todo.md`
+- `tasks/plan.md`
+
+**Estimated scope:** Small
+
+---
+
+## Dependency Graph
 
 ```
-Plan-01 ──→ Plan-02 ──┐
-  │                     ├──→ Plan-05 ──→ Plan-06 ──→ Plan-07
-  └─────→ Plan-03 ──→ Plan-04 ──┘
+Task 2.1 (GraphStore) ──→ Task 2.2 (EntityExtractor) ──┐
+                                                          ├──→ Task 2.4 (KBRAG 升级) ──→ Task 2.5 (回归)
+Task 2.3 (Retriever) ──────────────────────────────────────┘
 ```
 
-- Plan-02 依赖 Plan-01（KBRAG 基础管线）
-- Plan-03 依赖 Plan-01 即可启动（不需要 Plan-02 的图检索）
-- Plan-04 依赖 Plan-03：Supervisor 调度 PolicyAgent 需要 RAG
-- Plan-05 依赖 Plan-04 + Plan-02：API 需要 Supervisor 和完整 RAG
-- Plan-06 依赖 Plan-05：UI 消费 API
+- Task 2.2 需要 2.1（EntityExtractor 的结果存入 GraphStore）
+- Task 2.4 需要 2.2 + 2.3（KBRAG 集成提取和混合检索）
+- Task 2.1 和 2.3 可以并行开发（前者是 Neo4j 基础设施，后者是 BM25/检索）
 
 ---
 
-## 当前聚焦
+## Risks and Mitigations
 
-正在执行 **Plan-01**。详细任务见 `tasks/todo.md`。
+| Risk | Impact | Mitigation |
+|------|--------|------------|
+| Neo4j Docker 环境不可用 | 高 — 无法运行集成测试 | GraphStore 全部 graceful skip，测试用 unittest.mock |
+| LLM 实体提取质量不稳定 | 中 — 实体噪声影响检索 | 固定 prompt + JSON schema + 仅提取明确命中的实体 |
+| jieba 分词精度 | 低 — 电商专名（iPhone 15 / 7天无理由退货）可能被错误切分 | 向量搜索兜底；自定 jieba 用户词典可后续优化 |
+| rank-bm25 依赖冲突 | 低 | 纯 Python 库，无 C 扩展 |
+| siliconflow rerank API 不稳定 | 低 — 不影响核心流程 | Reranker 异常时不阻塞，回退到 RRF 结果 |
+
+## Open Questions
+
+无（架构决策已明确）
+
+---
+
+## Verification Plan
+
+1. **每 Task 独立验证：** `pytest tests/test_<module>.py -x -v`
+2. **Phase 2 checkpoint：** `pytest tests/test_kb_rag.py -x -v`
+3. **全量回归：** `pytest tests/ -x -v && ruff check .`
