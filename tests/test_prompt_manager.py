@@ -66,14 +66,14 @@ class TestPromptManager:
         with pytest.raises(FileNotFoundError):
             pm.load("nonexistent_prompt_xyz")
 
-    def test_all_prompts_returns_all_five(self):
-        """all_prompts() 返回包含全部 5 个 prompt 的字典"""
+    def test_all_prompts_returns_all_keys(self):
+        """all_prompts() 返回包含全部 prompt 的字典"""
         from ecoagent.infra.prompt_manager import PromptManager
 
         pm = PromptManager(prompts_dir=str(_TEST_PROMPTS))
         all_p = pm.all_prompts()
         assert isinstance(all_p, dict)
-        assert set(all_p.keys()) == {"router", "product", "order", "policy", "evaluator"}
+        assert set(all_p.keys()) == {"router", "product", "order", "policy", "evaluator", "vlm"}
 
     def test_all_prompts_all_non_empty(self):
         """all_prompts() 中每个值都是非空字符串"""
