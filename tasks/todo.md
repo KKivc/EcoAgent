@@ -102,7 +102,7 @@ Plan-01 目标：搭建 RAG 基础设施，实现上传文档 → 解析 → 切
 
 ## KBRAG 管线
 
-- [ ] Task 4.1: 实现 KBRAG 端到端管线
+- [x] Task 4.1: 实现 KBRAG 端到端管线
   - Acceptance:
     - `ingest_document(file_path)` → dict（含 filename, chunk_count）
     - `retrieve(query, top_k=5)` → str（格式化的检索结果文本）
@@ -111,7 +111,7 @@ Plan-01 目标：搭建 RAG 基础设施，实现上传文档 → 解析 → 切
   - Verify: `uv run pytest tests/test_kb_rag.py -x -v` 通过
   - Files: `ecoagent/rag/kb_rag.py`（新）, `tests/test_kb_rag.py`（新）
 
-- [ ] Task 4.2: 更新 `ecoagent/rag/__init__.py` 导出 + 全量回归
+- [x] Task 4.2: 更新 `ecoagent/rag/__init__.py` 导出 + 全量回归
   - Acceptance:
     - 导出 KBRAG / Chunker / EmbeddingService / VectorStore
     - `uv run pytest tests/ -x -v` 全部通过
@@ -136,4 +136,4 @@ Plan-01 目标：搭建 RAG 基础设施，实现上传文档 → 解析 → 切
 
 ## 当前状态
 
-Task 3.1 (EmbeddingService) 完成。等待 Task 3.2。
+Plan-01 (RAG 基础设施) 全部完成。
