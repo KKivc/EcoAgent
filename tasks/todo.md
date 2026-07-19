@@ -60,20 +60,20 @@ Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索
 **Description:** 基于 LLMClient 从文档 Chunks 中提取预定义的 5 类实体和 4 类关系。
 
 **Acceptance criteria:**
-- [ ] `EntityExtractor(llm_client)` 接收 `LLMClient` 实例
-- [ ] `async extract(chunks)` → `tuple[list[dict], list[dict]]`
+- [x] `EntityExtractor(llm_client)` 接收 `LLMClient` 实例
+- [x] `async extract(chunks)` → `tuple[list[dict], list[dict]]`
   - entities: `[{"type": "Product", "name": "iPhone 15", "properties": {}}, ...]`
   - relations: `[{"subject_type": "Product", "subject_name": "iPhone 15", "type": "BELONGS_TO", "object_type": "Category", "object_name": "手机"}, ...]`
-- [ ] 仅提取 5 个预定义实体类型（Product, Category, Policy, Brand, Action）
-- [ ] 仅提取 4 个预定义关系类型（BELONGS_TO, HAS_POLICY, RELATED_TO, REQUIRES）
-- [ ] 提取使用 `config.llm_*` 的 LLM（与 Agent 共享）
-- [ ] LLM API key 未配置时 graceful skip，返回 `([], [])`
-- [ ] LLM 返回 JSON 解析失败时返回 `([], [])`，不抛异常
-- [ ] 多个 Chunks 聚合提取，避免单 chunk 信息不足
-- [ ] 去重：同一文件重复出现的相同实体只保留一个
+- [x] 仅提取 5 个预定义实体类型（Product, Category, Policy, Brand, Action）
+- [x] 仅提取 4 个预定义关系类型（BELONGS_TO, HAS_POLICY, RELATED_TO, REQUIRES）
+- [x] 提取使用 `config.llm_*` 的 LLM（与 Agent 共享）
+- [x] LLM API key 未配置时 graceful skip，返回 `([], [])`
+- [x] LLM 返回 JSON 解析失败时返回 `([], [])`，不抛异常
+- [x] 多个 Chunks 聚合提取，避免单 chunk 信息不足
+- [x] 去重：同一文件重复出现的相同实体只保留一个
 
 **Verification:**
-- [ ] `uv run pytest tests/test_extractor.py -x -v` 通过
+- [x] `uv run pytest tests/test_extractor.py -x -v` 通过
 
 **Dependencies:** Task 2.1（需理解 entity schema，但可独立测试）
 
@@ -126,10 +126,10 @@ Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索
 ---
 
 ### Checkpoint: After Tasks 2.1–2.3
-- [ ] `uv run pytest tests/test_graph_store.py -x -v` 通过
-- [ ] `uv run pytest tests/test_extractor.py -x -v` 通过
+- [x] `uv run pytest tests/test_graph_store.py -x -v` 通过
+- [x] `uv run pytest tests/test_extractor.py -x -v` 通过
 - [ ] `uv run pytest tests/test_retriever.py -x -v` 通过
-- [ ] `uv run ruff check .` 0 errors
+- [x] `uv run ruff check .` 0 errors
 
 ---
 
@@ -205,4 +205,5 @@ Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索
 ## 当前状态
 
 - Task 2.1 ✅ (GraphStore + Docker + 配置已完成)
+- Task 2.2 ✅ (EntityExtractor 已实现)
 - Plan-02 其他任务待实现。
