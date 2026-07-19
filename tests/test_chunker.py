@@ -85,6 +85,15 @@ class TestChunkDataclass:
 class TestChunkerBasic:
     """Basic chunking without images."""
 
+    def test_empty_content_returns_single_chunk(self):
+        """ParseResult with empty content → single chunk with empty content."""
+        result = ParseResult(content="", tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 1
+        assert chunks[0].content == ""
+        assert chunks[0].source == "test.md"
+        assert chunks[0].chunk_index == 0
+
     def test_chunk_parse_result_no_images(self):
         """ParseResult without images → single chunk with original content."""
         result = ParseResult(
@@ -243,6 +252,20 @@ class TestChunkerVLM:
         # 2 unique images → 2 describe() calls
         assert tracker.call_count == 2
 
+    def test_vlm_failure_preserves_marker(self, image_cache):
+        """VLM returns empty → original [image_*] marker preserved in content."""
+        cache_dir, sha256_hex, img_path = image_cache
+        sha8 = sha256_hex[:8]
+        content = f"# Doc\n\nSee [image_{sha8}] for details."
+        images = [
+            {"description": "", "page": 1, "sha256": sha256_hex, "path": img_path},
+        ]
+        result = ParseResult(content=content, tables=[], images=images, metadata={})
+        describer = _mock_describer("")
+        chunker = Chunker(vlm_describer=describer)
+        chunks = chunker.chunk(result, source="test.pdf")
+        assert f"[image_{sha8}]" in chunks[0].content
+
     def test_chunk_replaces_markers_in_order(self, image_cache):
         """Markers replaced in order they appear, even when descriptions are pre-filled."""
         cache_dir, sha256_hex, img_path = image_cache
@@ -347,6 +370,15 @@ class TestChunkerHeadingSplit:
         assert "Next Heading" in chunks[1].content
         assert "comment in code" in chunks[0].content
 
+    def test_h1_heading_splits_chunk(self):
+        """# heading creates a chunk boundary."""
+        content = "# First\n\nContent.\n\n# Second\n\nMore."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 2
+        assert "First" in chunks[0].content
+        assert "Second" in chunks[1].content
+
     def test_tilde_fenced_code_block_protected(self):
         """~~~ fenced code blocks also protect # signs."""
         content = "## Header\n\nText\n\n~~~\n# not a heading\n~~~\n\n## Header2\n\nText2"
@@ -354,6 +386,22 @@ class TestChunkerHeadingSplit:
         chunker = Chunker()
         chunks = chunker.chunk(result, source="test.md")
         assert len(chunks) == 2
+
+    def test_language_tagged_fence_protected(self):
+        """```python etc. still treated as code fence (fix: loose regex)."""
+        content = (
+            "## Before\n\nText.\n\n```python\n"
+            "# python comment\n"
+            "## not a heading\n"
+            "```\n\n## After\n\nMore text."
+        )
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunker = Chunker()
+        chunks = chunker.chunk(result, source="test.md")
+        assert len(chunks) == 2
+        assert "Before" in chunks[0].content
+        assert "After" in chunks[1].content
+        assert "python comment" in chunks[0].content
 
     def test_chunk_indices_sequential(self):
         """Chunk indices are 0, 1, 2, ..."""
@@ -419,6 +467,44 @@ class TestChunkerHeadingPath:
         assert len(chunks) == 3
         assert chunks[1].heading_path == ["Parent", "A"]
         assert chunks[2].heading_path == ["Parent", "B"]
+
+    def test_h1_sets_single_element_path(self):
+        """# heading sets heading_path to [title]."""
+        content = "Pre.\n\n# Top Level\n\nBody.\n\n# Next Top\n\nMore."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert chunks[0].heading_path == []
+        assert chunks[1].heading_path == ["Top Level"]
+        assert chunks[2].heading_path == ["Next Top"]
+
+    def test_h2_under_h1_includes_h1_in_path(self):
+        """## under # → heading_path = [h1_title, h2_title]."""
+        content = "# Chapter\n\nIntro.\n\n## Section\n\nDetail."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 2
+        assert chunks[0].heading_path == ["Chapter"]
+        assert chunks[1].heading_path == ["Chapter", "Section"]
+
+    def test_h3_under_h1_without_h2(self):
+        """### after # (no ## in between) → path = [h1_title, h3_title]."""
+        content = "# Doc\n\nIntro.\n\n### Point\n\nDetail."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 2
+        assert chunks[0].heading_path == ["Doc"]
+        assert chunks[1].heading_path == ["Doc", "Point"]
+
+    def test_new_h1_resets_h2_stack(self):
+        """New # resets heading stack so following ## no longer includes old #."""
+        content = "# Old\n\nA.\n\n## Sub\n\nB.\n\n# New\n\n## Sub2\n\nC."
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker().chunk(result, source="test.md")
+        assert len(chunks) == 4
+        assert chunks[0].heading_path == ["Old"]
+        assert chunks[1].heading_path == ["Old", "Sub"]
+        assert chunks[2].heading_path == ["New"]
+        assert chunks[3].heading_path == ["New", "Sub2"]
 
     def test_heading_path_images_unaffected(self, image_cache):
         """VLM description injection preserves heading_path."""
@@ -568,6 +654,24 @@ class TestChunkerMaxSize:
         assert "tokens" in chunks[0].metadata
         assert isinstance(chunks[0].metadata["tokens"], int)
         assert chunks[0].metadata["tokens"] > 0
+
+    def test_overlap_accuracy(self):
+        """Adjacent oversized chunks share overlapping text."""
+        sentence = "This is a test sentence. "
+        content = "## Section\n\n" + sentence * 30
+        result = ParseResult(content=content, tables=[], images=[], metadata={})
+        chunks = Chunker(max_chunk_size=80, overlap=20).chunk(result, source="test.md")
+        assert len(chunks) >= 2
+        # Check that the end of chunk N overlaps with the start of chunk N+1
+        for i in range(len(chunks) - 1):
+            tail = chunks[i].content.split()[-3:]  # last ~3 words
+            head = chunks[i + 1].content.split()[:3]  # first ~3 words
+            overlap_count = len(set(tail) & set(head))
+            assert overlap_count >= 1, (
+                f"No overlap found between chunk {i} and chunk {i+1}\n"
+                f"  chunk[{i}].content ends with: {' '.join(tail)}\n"
+                f"  chunk[{i+1}].content starts with: {' '.join(head)}"
+            )
 
     def test_default_constants(self):
         """Default max_chunk_size and overlap match spec."""

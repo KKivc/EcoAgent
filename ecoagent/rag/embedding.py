@@ -5,7 +5,7 @@
     vec = service.embed("退货政策是什么")
     vecs = service.embed_batch(["退货政策", "退款流程"])
 
-无 API key 时 graceful skip，返回空列表并记录警告。
+无 API key 时 disabled，返回空列表并记录 error 日志。
 """
 
 from __future__ import annotations
@@ -17,7 +17,8 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_MODEL = "BAAI/bge-large-zh-v1.5"
+# 兜底模型名（仅当 model 显式传空字符串时的最终 fallback）
+_FALLBACK_MODEL = "BAAI/bge-large-zh-v1.5"
 
 
 class EmbeddingService:
@@ -26,9 +27,7 @@ class EmbeddingService:
     Args:
         api_key: API key。为空时服务 disabled，embed() 返回空列表。
         base_url: API base URL。有 api_key 时必填。
-        model: 嵌入模型名称。默认 ``BAAI/bge-large-zh-v1.5``。
-        embedding_dimension: 期望的向量维度（可选）。未指定时从 API
-            响应获取第一个 embedding 的长度。
+        model: 嵌入模型名称。为空时使用 ``_FALLBACK_MODEL``。
         http_client: 可选的 ``httpx.Client``。用于测试注入 mock 客户
             端。生产环境无需传入，SDK 会自行创建。
     """
@@ -37,14 +36,12 @@ class EmbeddingService:
         self,
         api_key: str = "",
         base_url: str = "",
-        model: str = _DEFAULT_MODEL,
-        embedding_dimension: int | None = None,
+        model: str = "",
         http_client: httpx.Client | None = None,
     ):
         self.api_key = api_key
         self.base_url = base_url
-        self.model = model
-        self.embedding_dimension = embedding_dimension
+        self.model = model or _FALLBACK_MODEL
         self._client: Any = None  # lazy init
         self._http_client = http_client
         self._enabled: bool = False
@@ -69,9 +66,6 @@ class EmbeddingService:
 
     def embed(self, text: str) -> list[float]:
         """将单个文本转为向量。
-
-        返回维度为 ``embedding_dimension``（或 API 实际返回的维度）
-        的 float 列表。
 
         Args:
             text: 输入文本。
@@ -118,9 +112,9 @@ class EmbeddingService:
     def _check_config(self) -> None:
         """检查配置，决定是否启用服务。"""
         if not self.api_key:
-            logger.warning(
-                "Embedding API key is not set; embedding will be skipped. "
-                "Set EMBEDDING_API_KEY env var to enable."
+            logger.error(
+                "Embedding disabled: EMBEDDING_API_KEY not set. "
+                "Set the environment variable to enable."
             )
             self._enabled = False
         elif not self.base_url:
@@ -132,13 +126,14 @@ class EmbeddingService:
             self._enabled = True
 
     def _get_client(self):
-        """延迟初始化 OpenAI 客户端。"""
+        """延迟初始化 OpenAI 客户端，30s 超时。"""
         if self._client is None:
             import openai
 
-            kwargs = {
+            kwargs: dict[str, Any] = {
                 "api_key": self.api_key,
                 "base_url": self.base_url,
+                "timeout": 30.0,
             }
             if self._http_client is not None:
                 kwargs["http_client"] = self._http_client

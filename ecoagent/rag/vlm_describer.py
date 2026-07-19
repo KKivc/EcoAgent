@@ -2,9 +2,12 @@
 
 Gracefully skips when no API key is configured, returning empty descriptions.
 Usage:
-    describer = VLMDescriber()
+    describer = VLMDescriber.from_config()                 # via Config/env vars
     desc = describer.describe("data/images/abc.png")
     updated = describer.describe_images(parser_result.images)
+
+    # Or construct directly (e.g. in tests):
+    describer = VLMDescriber(api_key="...", base_url="...")
 """
 
 from __future__ import annotations
@@ -13,12 +16,27 @@ import base64
 import logging
 import os
 
+from ecoagent.infra.prompt_manager import PromptManager
+
 logger = logging.getLogger(__name__)
 
-_DESCRIBE_PROMPT = (
-    "Describe the content of this image concisely in English (max 3 sentences). "
-    "Focus on objects, text, people, actions, and layout."
-)
+
+def _load_vlm_prompt() -> str:
+    """Load VLM prompt from prompts/vlm.md, falling back to a sensible default."""
+    try:
+        return PromptManager().load("vlm")
+    except (FileNotFoundError, OSError):
+        return (
+            "你是文档图片描述助手，为 RAG 检索系统生成图片的文字描述。\n"
+            "先判断图片类型（表格/流程图/数据图表/产品图/截图/其他），"
+            "再按对应要求描述。\n"
+            "用中文输出，100字以内。\n"
+            "只输出描述，不要思考过程，不要加引号。\n"
+            "空白图片输出：（空白图片）"
+        )
+
+
+_DESCRIBE_PROMPT = _load_vlm_prompt()
 
 
 class VLMDescriber:
@@ -39,8 +57,30 @@ class VLMDescriber:
         self._base_url = base_url
         self._model = model
         self._client = None  # lazy init on first describe()
+        self._enabled: bool = False
+        self._check_enabled()
 
     # ── Public API ────────────────────────────────────────────
+
+    @classmethod
+    def from_config(cls) -> VLMDescriber:
+        """Create a :class:`VLMDescriber` from environment configuration.
+
+        Shortcut that calls ``load_config()`` and passes Qwen-VL settings
+        to the constructor.  Use this in production code::
+
+            describer = VLMDescriber.from_config()
+
+        For tests, construct directly with the desired parameters.
+        """
+        from ecoagent.config import load_config
+
+        cfg = load_config()
+        return cls(
+            api_key=cfg.qwen_vl_api_key,
+            base_url=cfg.qwen_vl_base_url,
+            model=cfg.qwen_vl_model,
+        )
 
     def describe(self, image_path: str, prompt: str = _DESCRIBE_PROMPT) -> str:
         """Describe a single image file via Qwen-VL.
@@ -101,21 +141,23 @@ class VLMDescriber:
 
     # ── Internals ─────────────────────────────────────────────
 
-    @property
-    def _enabled(self) -> bool:
+    def _check_enabled(self) -> None:
+        """Check configuration once and cache the result.
+
+        Logs a warning only at construction time, not on every call.
+        """
         if not self._api_key:
             logger.warning(
                 "Qwen-VL API key not set; image descriptions will be empty. "
                 "Set QWEN_VL_API_KEY env var to enable."
             )
-            return False
-        if not self._base_url:
+        elif not self._base_url:
             logger.warning(
                 "Qwen-VL base URL not set; image descriptions will be empty. "
                 "Set QWEN_VL_BASE_URL env var to enable."
             )
-            return False
-        return True
+        else:
+            self._enabled = True
 
     def _get_client(self):
         """Lazy-initialize the OpenAI client."""

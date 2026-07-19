@@ -54,6 +54,7 @@ def _make_enabled_service(http_client: httpx.Client | None = None) -> EmbeddingS
     return EmbeddingService(
         api_key="sk-test",
         base_url="https://api.example.com/v1",
+        model="BAAI/bge-large-zh-v1.5",
         http_client=http_client,
     )
 
@@ -76,25 +77,19 @@ class TestEmbeddingServiceCreation:
         assert isinstance(service, EmbeddingService)
 
     def test_graceful_skip_when_no_api_key(self, caplog):
-        """无 API key 时不报错，记录警告"""
-        caplog.set_level(logging.WARNING)
+        """无 API key 时不报错，记录 error 日志"""
+        caplog.set_level(logging.ERROR)
         service = EmbeddingService(api_key="")
         assert isinstance(service, EmbeddingService)
-        assert any("API key" in rec.message for rec in caplog.records)
-
-    def test_default_dimension_is_none(self):
-        """默认 embedding_dimension=None（从 API 响应获取）"""
-        service = EmbeddingService(api_key="sk-test", base_url="https://api.example.com/v1")
-        assert service.embedding_dimension is None
+        assert any("EMBEDDING_API_KEY" in rec.message for rec in caplog.records)
 
     def test_embed_without_api_key_returns_empty(self, caplog):
         """无 API key 时 embed() 返回空列表"""
-        caplog.set_level(logging.WARNING)
+        caplog.set_level(logging.ERROR)
         service = EmbeddingService(api_key="")
         result = service.embed("test")
         assert result == []
-        # 应该记录警告说明无 API key
-        assert any("API key" in rec.message for rec in caplog.records)
+        assert any("EMBEDDING_API_KEY" in rec.message for rec in caplog.records)
 
     def test_embed_batch_without_api_key_returns_empty(self):
         """无 API key 时 embed_batch() 返回空列表"""
@@ -117,10 +112,17 @@ class TestEmbeddingServiceCreation:
         with pytest.raises(ValueError, match="base_url"):
             EmbeddingService(api_key="sk-test", base_url="")
 
-    def test_model_default(self):
-        """默认 model 为 BAAI/bge-large-zh-v1.5"""
+    def test_model_default_fallback_when_not_specified(self):
+        """直接构造不传 model 时使用兜底模型名"""
         service = EmbeddingService(api_key="sk-test", base_url="https://api.example.com/v1")
         assert service.model == "BAAI/bge-large-zh-v1.5"
+
+    def test_model_comes_from_config(self):
+        """from_config() 使用配置中的 embedding_model"""
+        service = EmbeddingService.from_config()
+        from ecoagent.config import load_config
+        cfg = load_config()
+        assert service.model == cfg.embedding_model
 
 
 # ── Slice 2: embed(text) ─────────────────────────────────

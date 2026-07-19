@@ -35,7 +35,7 @@
 **交付物**：
 - Neo4j GraphStore（Docker Compose）
 - EntityExtractor（LLM 实体关系提取）
-- Retriever（向量 + BM25 + RRF + 可选 Reranker）
+- Retriever（向量 + BM25 + RRF + Reranker）
 - KBRAG 升级（集成图谱和混合检索）
 
 **验收标准**：

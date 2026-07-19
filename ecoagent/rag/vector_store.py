@@ -87,6 +87,7 @@ class VectorStore:
         ]
 
         collection = self._get_collection()
+        # 入库
         collection.add(
             ids=ids,
             embeddings=embeddings,
@@ -128,6 +129,7 @@ class VectorStore:
             distance = results["distances"][0][i]
             score = 1.0 / (1.0 + distance)  # L2 distance → [0, 1] score
             meta = results["metadatas"][0][i] if results["metadatas"] else {}
+            
             formatted.append(
                 {
                     "content": results["documents"][0][i],
@@ -167,7 +169,7 @@ class VectorStore:
     # ── Internals ─────────────────────────────────────────────
 
     def _ensure_client(self) -> None:
-        """延迟初始化 ChromaDB PersistentClient。"""
+        """延迟初始化 ChromaDB PersistentClient。连接 ChromaDB 数据库文件"""
         if self._client is None:
             import chromadb
 

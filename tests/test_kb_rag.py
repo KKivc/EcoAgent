@@ -1,0 +1,156 @@
+"""Tests for KBRAG — end-to-end RAG pipeline.
+
+Plan for Task 4.1 slices:
+  Slice 1: KBRAG skeleton + from_config() + ingest_document() (happy path)
+  Slice 2: retrieve(query, top_k=5)
+  Slice 3: Graceful degradation (disabled embedding, edge cases)
+"""
+
+from __future__ import annotations
+
+import logging
+
+import chromadb
+import pytest
+
+from ecoagent.rag.chunker import Chunker
+from ecoagent.rag.kb_rag import KBRAG
+from ecoagent.rag.parser.converter import DocumentConverter
+from ecoagent.rag.vector_store import VectorStore
+
+
+# ── 辅助：Fake EmbeddingService ─────────────────────────
+
+
+class _FakeEmbeddingService:
+    """Deterministic fake embedding for testing (4-dim vectors)."""
+
+    def __init__(self, enabled: bool = True):
+        self._enabled = enabled
+
+    def embed(self, text: str) -> list[float]:
+        if not self._enabled:
+            return []
+        base = sum(ord(c) for c in text) if text else 0
+        return [float(base * (i + 1) % 100) / 100.0 for i in range(4)]
+
+    def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        if not self._enabled:
+            return []
+        return [self.embed(t) for t in texts]
+
+
+def _make_vector_store(
+    *,
+    enabled: bool = True,
+    client: chromadb.Client | None = None,
+) -> VectorStore:
+    """Create a VectorStore pre-configured for testing with fake embedding."""
+    service = _FakeEmbeddingService(enabled=enabled)
+    if client is None:
+        client = chromadb.EphemeralClient()
+    # Clean collection — DuckDB in-memory is process-global
+    _clean_collection(client, VectorStore.COLLECTION_NAME)
+    return VectorStore(
+        chroma_path=":memory:",
+        embedding_service=service,
+        _client=client,
+    )
+
+
+def _clean_collection(client: chromadb.Client, name: str) -> None:
+    """Delete a ChromaDB collection if it exists (no-op if absent)."""
+    try:
+        client.delete_collection(name)
+    except (ValueError, chromadb.errors.NotFoundError):
+        pass
+
+
+# ── Slice 1: Skeleton + Config + ingest_document ────────
+
+
+class TestKBRAGCreation:
+    """KBRAG 创建和配置验证"""
+
+    def test_construct_with_explicit_deps(self):
+        """显式传参构造"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        assert isinstance(kb, KBRAG)
+
+    def test_from_config_returns_instance(self):
+        """from_config() 返回 KBRAG 实例"""
+        kb = KBRAG.from_config()
+        assert isinstance(kb, KBRAG)
+
+    def test_from_config_has_default_fields(self):
+        """from_config() 创建的实例各字段可用"""
+        kb = KBRAG.from_config()
+        assert hasattr(kb, "converter")
+        assert hasattr(kb, "chunker")
+        assert hasattr(kb, "vector_store")
+
+
+class TestIngestDocument:
+    """ingest_document(file_path) 行为验证"""
+
+    def test_ingest_returns_correct_shape(self):
+        """返回 dict 含 filename 和 chunk_count"""
+        client = chromadb.EphemeralClient()
+        store = _make_vector_store(enabled=True, client=client)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        result = kb.ingest_document("tests/fixtures/sample.md")
+
+        assert isinstance(result, dict)
+        assert "filename" in result
+        assert "chunk_count" in result
+        assert result["filename"] == "sample.md"
+        assert isinstance(result["chunk_count"], int)
+        assert result["chunk_count"] > 0
+
+    def test_ingest_writes_to_vector_store(self):
+        """数据实际写入 VectorStore"""
+        client = chromadb.EphemeralClient()
+        store = _make_vector_store(enabled=True, client=client)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        kb.ingest_document("tests/fixtures/sample.md")
+
+        docs = store.list_documents()
+        assert "sample.md" in docs
+
+    def test_ingest_chunk_count_matches_stored(self):
+        """返回的 chunk_count 与实际写入数一致"""
+        client = chromadb.EphemeralClient()
+        store = _make_vector_store(enabled=True, client=client)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        result = kb.ingest_document("tests/fixtures/sample.md")
+
+        col = client.get_collection(VectorStore.COLLECTION_NAME)
+        assert col.count() == result["chunk_count"]
+
+    def test_ingest_non_existent_file_raises(self):
+        """不存在的文件抛出 FileNotFoundError"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        with pytest.raises(FileNotFoundError):
+            kb.ingest_document("tests/fixtures/nonexistent.md")

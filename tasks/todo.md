@@ -88,7 +88,7 @@ Plan-01 目标：搭建 RAG 基础设施，实现上传文档 → 解析 → 切
   - Verify: `uv run pytest tests/test_embedding.py -x -v` 通过
   - Files: `ecoagent/rag/embedding.py`（新）, `tests/test_embedding.py`（新）
 
-- [ ] Task 3.2: 实现 ChromaDB VectorStore
+- [x] Task 3.2: 实现 ChromaDB VectorStore
   - Acceptance:
     - `add_documents(chunks)` → int（写入数）
     - `delete_document(source)` → None

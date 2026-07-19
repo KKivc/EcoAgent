@@ -1,10 +1,11 @@
 """Chunker — content segmentation with heading-aware splitting.
 
-Splits parsed documents by ``##`` / ``###`` heading boundaries, tracks
-heading_path hierarchy, protects code-block ``#`` from false detection,
-keeps tables intact, falls back to paragraph splitting when no headings
-are present, and enforces ``max_chunk_size`` with ``overlap`` for
-oversized chunks.  Also handles VLM image-description injection.
+Splits parsed documents by ``#`` / ``##`` / ``###`` heading boundaries,
+tracks heading_path hierarchy (H1→H2→H3), protects code-block ``#`` from
+false detection, keeps tables intact, falls back to paragraph splitting
+when no headings are present, and enforces ``max_chunk_size`` with
+``overlap`` for oversized chunks.  Also handles VLM image-description
+injection.
 """
 
 from __future__ import annotations
@@ -88,11 +89,9 @@ class Chunker:
         content = parse_result.content
 
         # Inline the descriptions by marker
-        def _replacer(match: re.Match) -> str:
-            sha8 = match.group(1)
-            return desc_map.get(sha8, match.group(0))
-
-        content = _IMAGE_MARKER_RE.sub(_replacer, content)
+        content = _IMAGE_MARKER_RE.sub(
+            lambda m: desc_map.get(m.group(1), m.group(0)), content
+        )
 
         # ── heading-aware splitting ────────────────────────
         raw_sections = self._split_by_headings(content)
@@ -129,14 +128,16 @@ class Chunker:
         """
         # Regexes matching markdown headings (atx-style).
         # Capture the title text after the heading marker.
-        H2_RE = re.compile(r"^## (?!##)(.+)$")
-        H3_RE = re.compile(r"^### (?!##)(.+)$")
+        H1_RE = re.compile(r"^# (.+)$")               # # Title
+        H2_RE = re.compile(r"^## (?!##)(.+)$")        # ## Title (not ####)
+        H3_RE = re.compile(r"^### (?!##)(.+)$")       # ### Title (not #####)
 
         lines = content.split("\n")
         sections: list[list[str]] = []       # list of line-collections
         section_paths: list[list[str]] = []  # heading_path for each section
         current_lines: list[str] = []
         current_path: list[str] = []
+        last_h1_title: str | None = None
         last_h2_title: str | None = None
         heading_detected: bool = False
         in_code_block: bool = False
@@ -150,7 +151,7 @@ class Chunker:
 
         for line in lines:
             # ── fenced code block tracking ────────────────
-            fence_match = re.match(r"^(```+|~~~+)\s*$", line)
+            fence_match = re.match(r"^(```+|~~~+)", line)
             if fence_match:
                 fence = fence_match.group(1)
                 if not in_code_block:
@@ -166,20 +167,32 @@ class Chunker:
 
             # ── heading check (only outside code blocks) ──
             if not in_code_block:
-                h2_match = H2_RE.match(line)
+                h1_match = H1_RE.match(line)
+                h2_match = H2_RE.match(line) if not h1_match else None
                 h3_match = H3_RE.match(line) if not h2_match else None
-                if h2_match:
+                if h1_match:
+                    heading_detected = True
+                    _flush()
+                    title = h1_match.group(1).strip()
+                    last_h1_title = title
+                    last_h2_title = None
+                    current_path = [title]
+                elif h2_match:
                     heading_detected = True
                     _flush()
                     title = h2_match.group(1).strip()
                     last_h2_title = title
-                    current_path = [title]
+                    current_path = (
+                        [last_h1_title, title] if last_h1_title else [title]
+                    )
                 elif h3_match:
                     heading_detected = True
                     _flush()
                     title = h3_match.group(1).strip()
                     current_path = (
-                        [last_h2_title, title] if last_h2_title else [title]
+                        [last_h2_title, title] if last_h2_title
+                        else [last_h1_title, title] if last_h1_title
+                        else [title]
                     )
 
             current_lines.append(line)
@@ -232,10 +245,15 @@ class Chunker:
             # Overlap: keep trailing text for next piece
             overlap_chars = min(self.overlap * 2, len(piece_text))
             overlap_text = piece_text[-overlap_chars:]
-            # Don't start overlap mid-word
-            space_idx = overlap_text.find(" ")
-            if 0 < space_idx < len(overlap_text) - 1:
-                overlap_text = overlap_text[space_idx + 1 :]
+            # Don't start overlap mid-word (space for Latin, punctuation for CJK)
+            boundary = max(
+                overlap_text.rfind(" "),
+                overlap_text.rfind("。"),
+                overlap_text.rfind("！"),
+                overlap_text.rfind("？"),
+            )
+            if boundary > 0:
+                overlap_text = overlap_text[boundary + 1 :]
             current_piece = (
                 [overlap_text.strip()] if overlap_text.strip() else []
             )
@@ -287,8 +305,10 @@ class Chunker:
 
         # Describe each unique image via VLM
         for img in images:
+            if not pending:
+                break
             sha8 = img["sha256"][:8]
-            if sha8 in pending and sha8 not in desc_map:
+            if sha8 in pending:
                 desc = self._vlm.describe(img["path"])
                 desc_map[sha8] = desc if desc else f"[image_{sha8}]"
                 pending.discard(sha8)
