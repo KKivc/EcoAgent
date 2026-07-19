@@ -10,11 +10,44 @@ logs a warning at construction time.
 from __future__ import annotations
 
 import logging
+from enum import Enum
 from typing import Any
 
 from ecoagent.infra.llm import LLMClient
 
 logger = logging.getLogger(__name__)
+
+
+# ── Schema constants ─────────────────────────────────────────
+
+
+class EntityType(str, Enum):
+    """Pre-defined entity types for knowledge graph extraction.
+
+    Exactly 5 types — fixed by design per Plan-02 scope.
+    """
+
+    Product = "Product"
+    Category = "Category"
+    Policy = "Policy"
+    Brand = "Brand"
+    Action = "Action"
+
+
+class RelationType(str, Enum):
+    """Pre-defined relation types for knowledge graph extraction.
+
+    Exactly 4 types — fixed by design per Plan-02 scope.
+    """
+
+    BELONGS_TO = "BELONGS_TO"
+    HAS_POLICY = "HAS_POLICY"
+    RELATED_TO = "RELATED_TO"
+    REQUIRES = "REQUIRES"
+
+
+RELATION_TYPES: list[str] = [r.value for r in RelationType]
+"""Convenience list of relation type strings for prompt construction."""
 
 
 class EntityExtractor:

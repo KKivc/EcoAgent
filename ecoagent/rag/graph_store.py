@@ -20,6 +20,14 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+VALID_RELATION_TYPES: frozenset[str] = frozenset({
+    "BELONGS_TO",
+    "HAS_POLICY",
+    "RELATED_TO",
+    "REQUIRES",
+})
+
+
 class GraphStore:
     """Neo4j-backed graph storage for entities and relations.
 
@@ -97,12 +105,12 @@ class GraphStore:
 
     def upsert_relation(
         self,
-        subject_type: str,
-        subject_name: str,
-        relation_type: str,
-        object_type: str,
-        object_name: str,
-        properties: dict | None = None,
+        subject_type: str,      # 实体起点类型  
+        subject_name: str,      # 实体起点名称
+        relation_type: str,     # 关系类型
+        object_type: str,       # 实体目标类型
+        object_name: str,       # 实体目标名称
+        properties: dict | None = None, # 关系自身的属性（
     ) -> bool:
         """Create or update a relation between two entities.
 
@@ -113,6 +121,10 @@ class GraphStore:
 
         driver = self._get_driver()
         if driver is None:
+            return False
+
+        if relation_type not in VALID_RELATION_TYPES:
+            logger.warning("Invalid relation type: %s; ignored.", relation_type)
             return False
 
         props = dict(properties or {})
@@ -164,7 +176,7 @@ class GraphStore:
                 "MATCH (n:Entity) "
                 f"WHERE {where_str} "
                 "RETURN id(n) AS node_id, n.type AS type, "
-                "n.name AS name, n{.*} AS props"
+                "n.name AS name, properties(n) AS props"
             ),
             **params,
         )
@@ -180,10 +192,10 @@ class GraphStore:
 
     def query_related(
         self,
-        entity_type: str,
-        name: str,
-        rel_types: list[str] | None = None,
-        depth: int = 1,
+        entity_type: str,   # 实体起点类型
+        name: str,          # 实体起点名称
+        rel_types: list[str] | None = None, # 可选过滤
+        depth: int = 2,     # 查询深度 depth=1 只看直接邻居，depth=2 看"朋友的朋友"
     ) -> list[dict]:
         """Query entities related to the given entity.
 
@@ -204,7 +216,6 @@ class GraphStore:
         rel_filter = ""
         if rel_types:
             rel_filter = ":" + "|".join(rel_types)
-            params["rel_types"] = rel_types
 
         if depth == 1:
             query = (
@@ -213,7 +224,7 @@ class GraphStore:
                 "RETURN s.type AS subject_type, s.name AS subject_name, "
                 "type(r) AS relation_type, "
                 "o.type AS object_type, o.name AS object_name, "
-                "r{.*} AS props"
+                "properties(r) AS props"
             )
         else:
             query = (
@@ -222,7 +233,7 @@ class GraphStore:
                 "RETURN s.type AS subject_type, s.name AS subject_name, "
                 "type(last(r)) AS relation_type, "
                 "o.type AS object_type, o.name AS object_name, "
-                "last(r){.*} AS props"
+                "properties(last(r)) AS props"
             )
             params["depth"] = depth
 
@@ -256,24 +267,26 @@ class GraphStore:
             logger.warning(
                 "NEO4J_URI not set; graph features disabled. Set NEO4J_URI env var to enable."
             )
-        else:
-            self._enabled = True
-            try:
-                import neo4j
+            return
 
-                self._driver = neo4j.GraphDatabase.driver(
-                    self._uri,
-                    auth=(self._user, self._password),
-                )
-                # Verify connectivity
-                self._driver.verify_connectivity()
-            except Exception as exc:
-                logger.warning(
-                    "Neo4j connection failed (%s); graph features disabled.",
-                    exc,
-                )
-                self._enabled = False
-                self._driver = None
+        try:
+            import neo4j
+
+            driver = neo4j.GraphDatabase.driver(
+                self._uri,
+                auth=(self._user, self._password),
+            )
+            # Verify connectivity before marking enabled
+            driver.verify_connectivity()
+            self._driver = driver
+            self._enabled = True
+        except Exception as exc:
+            logger.warning(
+                "Neo4j connection failed (%s); graph features disabled.",
+                exc,
+            )
+            self._enabled = False
+            self._driver = None
 
     def _get_driver(self):
         """Return the neo4j driver, or None if disabled/unavailable."""
