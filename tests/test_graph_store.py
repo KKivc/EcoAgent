@@ -101,6 +101,118 @@ class TestGraphStoreConstructor:
         assert not store._enabled
 
 
+class TestEntityOperations:
+    """Tests for entity CRUD operations with mocked driver."""
+
+    def test_upsert_entity_returns_id(self, graph_store):
+        """upsert_entity() returns the node ID from Neo4j."""
+        store = graph_store
+        # configure mock to return a node ID
+        store._driver.execute_query.return_value = (
+            [{"node_id": 42}],
+            None,
+            None,
+        )
+        nid = store.upsert_entity("Product", "iPhone 15")
+        assert nid == 42
+
+    def test_upsert_entity_calls_merge(self, graph_store):
+        """upsert_entity() sends MERGE Cypher query."""
+        store = graph_store
+        store._driver.execute_query.return_value = ([{"node_id": 1}], None, None)
+
+        store.upsert_entity("Product", "iPhone 15", {"price": 699})
+
+        call_args = store._driver.execute_query.call_args
+        query = call_args[0][0]
+        assert "MERGE" in query.upper()
+        assert ":Entity" in query
+
+    def test_upsert_entity_passes_params(self, graph_store):
+        """upsert_entity() passes type, name, and props as params."""
+        store = graph_store
+        store._driver.execute_query.return_value = ([{"node_id": 1}], None, None)
+
+        store.upsert_entity("Product", "iPhone 15", {"price": 699})
+
+        call_kwargs = store._driver.execute_query.call_args[1]
+        assert call_kwargs["entity_type"] == "Product"
+        assert call_kwargs["name"] == "iPhone 15"
+        assert call_kwargs["props"]["price"] == 699
+
+    def test_upsert_entity_disabled_returns_zero(self):
+        """When disabled, upsert_entity() returns 0."""
+        store = GraphStore(uri="")
+        assert store.upsert_entity("Product", "test") == 0
+
+    def test_query_entities_returns_list(self, graph_store):
+        """query_entities() returns parsed entity dicts."""
+        store = graph_store
+        store._driver.execute_query.return_value = (
+            [
+                {
+                    "node_id": 1,
+                    "type": "Product",
+                    "name": "iPhone 15",
+                    "props": {"price": 699, "color": "black"},
+                },
+                {
+                    "node_id": 2,
+                    "type": "Product",
+                    "name": "iPhone 15 Pro",
+                    "props": {"price": 999},
+                },
+            ],
+            None,
+            None,
+        )
+
+        results = store.query_entities("Product")
+        assert len(results) == 2
+        assert results[0]["id"] == 1
+        assert results[0]["type"] == "Product"
+        assert results[0]["name"] == "iPhone 15"
+        assert results[0]["properties"]["price"] == 699
+        assert "type" not in results[0]["properties"]  # filtered out
+        assert "name" not in results[0]["properties"]  # filtered out
+
+    def test_query_entities_with_name_filter(self, graph_store):
+        """query_entities(name=...) filters results."""
+        store = graph_store
+        store._driver.execute_query.return_value = (
+            [
+                {
+                    "node_id": 1,
+                    "type": "Product",
+                    "name": "iPhone 15",
+                    "props": {},
+                },
+            ],
+            None,
+            None,
+        )
+
+        results = store.query_entities(entity_type="Product", name="iPhone 15")
+        assert len(results) == 1
+        assert results[0]["name"] == "iPhone 15"
+
+        call_kwargs = store._driver.execute_query.call_args[1]
+        assert call_kwargs["entity_type"] == "Product"
+        assert call_kwargs["name"] == "iPhone 15"
+
+    def test_query_entities_empty_result(self, graph_store):
+        """query_entities() returns empty list when no matches."""
+        store = graph_store
+        store._driver.execute_query.return_value = ([], None, None)
+
+        assert store.query_entities("UnknownType") == []
+
+    def test_query_entities_disabled_returns_empty(self):
+        """When disabled, query_entities() returns []."""
+        store = GraphStore(uri="")
+        assert store.query_entities() == []
+
+
 # ── Mock helpers ──────────────────────────────────────────────
 
 
