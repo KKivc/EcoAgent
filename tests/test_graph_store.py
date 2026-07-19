@@ -213,6 +213,112 @@ class TestEntityOperations:
         assert store.query_entities() == []
 
 
+class TestRelationOperations:
+    """Tests for relation CRUD operations with mocked driver."""
+
+    def test_upsert_relation_returns_true(self, graph_store):
+        """upsert_relation() returns True on success."""
+        store = graph_store
+        store._driver.execute_query.return_value = ([], None, None)
+
+        result = store.upsert_relation(
+            "Product", "iPhone 15", "BELONGS_TO", "Category", "手机"
+        )
+        assert result is True
+
+    def test_upsert_relation_sends_cypher(self, graph_store):
+        """upsert_relation() sends MATCH/MERGE Cypher query."""
+        store = graph_store
+        store._driver.execute_query.return_value = ([], None, None)
+
+        store.upsert_relation(
+            "Product", "iPhone 15", "BELONGS_TO", "Category", "手机"
+        )
+
+        call_args = store._driver.execute_query.call_args
+        query = call_args[0][0]
+        assert "MATCH (s:Entity" in query
+        assert "MATCH (o:Entity" in query
+        assert "MERGE (s)-[r:" in query
+
+    def test_upsert_relation_passes_params(self, graph_store):
+        """upsert_relation() passes type, name params correctly."""
+        store = graph_store
+        store._driver.execute_query.return_value = ([], None, None)
+
+        store.upsert_relation(
+            "Product", "iPhone 15", "BELONGS_TO", "Category", "手机",
+            {"since": "2024"},
+        )
+
+        call_kwargs = store._driver.execute_query.call_args[1]
+        assert call_kwargs["subj_type"] == "Product"
+        assert call_kwargs["subj_name"] == "iPhone 15"
+        assert call_kwargs["obj_type"] == "Category"
+        assert call_kwargs["obj_name"] == "手机"
+        assert call_kwargs["props"]["since"] == "2024"
+
+    def test_upsert_relation_disabled_returns_false(self):
+        """When disabled, upsert_relation() returns False."""
+        store = GraphStore(uri="")
+        result = store.upsert_relation("P", "a", "R", "P", "b")
+        assert result is False
+
+    def test_query_related_returns_list(self, graph_store):
+        """query_related() returns parsed relation dicts."""
+        store = graph_store
+        store._driver.execute_query.return_value = (
+            [
+                {
+                    "subject_type": "Product",
+                    "subject_name": "iPhone 15",
+                    "relation_type": "BELONGS_TO",
+                    "object_type": "Category",
+                    "object_name": "手机",
+                    "props": {},
+                },
+            ],
+            None,
+            None,
+        )
+
+        results = store.query_related("Product", "iPhone 15")
+        assert len(results) == 1
+        assert results[0]["subject_type"] == "Product"
+        assert results[0]["relation_type"] == "BELONGS_TO"
+        assert results[0]["object_name"] == "手机"
+
+    def test_query_related_with_rel_types(self, graph_store):
+        """query_related(rel_types=...) filters by relationship type."""
+        store = graph_store
+        store._driver.execute_query.return_value = ([], None, None)
+
+        store.query_related(
+            "Product", "iPhone 15", rel_types=["BELONGS_TO", "HAS_POLICY"]
+        )
+
+        call_args = store._driver.execute_query.call_args
+        query = call_args[0][0]
+        # Cypher relationship type filter syntax
+        assert "BELONGS_TO|HAS_POLICY" in query
+
+    def test_query_related_with_depth(self, graph_store):
+        """query_related(depth=N) uses variable-length Cypher match."""
+        store = graph_store
+        store._driver.execute_query.return_value = ([], None, None)
+
+        store.query_related("Product", "iPhone 15", depth=2)
+
+        call_args = store._driver.execute_query.call_args
+        query = call_args[0][0]
+        assert "*1..$depth" in query
+
+    def test_query_related_disabled_returns_empty(self):
+        """When disabled, query_related() returns []."""
+        store = GraphStore(uri="")
+        assert store.query_related("Product", "test") == []
+
+
 # ── Mock helpers ──────────────────────────────────────────────
 
 
