@@ -2,6 +2,7 @@
 
 from ecoagent.rag.chunker import Chunk, Chunker
 from ecoagent.rag.embedding import EmbeddingService
+from ecoagent.rag.graph_store import GraphStore
 from ecoagent.rag.kb_rag import KBRAG
 from ecoagent.rag.vector_store import VectorStore
 
@@ -10,5 +11,6 @@ __all__ = [
     "Chunk",
     "Chunker",
     "EmbeddingService",
+    "GraphStore",
     "VectorStore",
 ]
