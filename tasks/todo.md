@@ -138,14 +138,14 @@ Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索
 **Description:** 将 GraphStore、EntityExtractor、Retriever 集成到 KBRAG 管线，使检索同时返回文本段和实体关系。
 
 **Acceptance criteria:**
-- [ ] `KBRAG.__init__` 接收可选 `graph_store`, `extractor`, `retriever` 参数
-- [ ] `KBRAG.from_config()` 根据 `config.neo4j_uri` 自动创建/跳过组件
-- [ ] `ingest_document` 在向量存储后：
+- [x] `KBRAG.__init__` 接收可选 `graph_store`, `extractor`, `retriever` 参数
+- [x] `KBRAG.from_config()` 根据 `config.neo4j_uri` 自动创建/跳过组件
+- [x] `ingest_document` 在向量存储后：
   - 调用 `extractor.extract(chunks)` 提取实体关系
   - 调用 `graph_store.upsert_entity/upsert_relation` 写入图谱
   - 调用 `retriever.add_chunks(chunks)` 更新 BM25 索引
   - 返回 `{"filename": ..., "chunk_count": N, "entity_count": M, "relation_count": K}`
-- [ ] `retrieve(query, top_k=5)` 返回格式包含文本段和实体关联
+- [x] `retrieve(query, top_k=5)` 返回格式包含文本段和实体关联
   ```
   检索到 N 条相关结果：
   [1] source.md — 标签 (score)
@@ -154,13 +154,13 @@ Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索
   关联实体：
   - 商品「X」→ 归属 → 品类「Y」
   ```
-- [ ] 所有组件都缺失时行为与 Plan-01 完全一致（向后兼容）
-- [ ] Neo4j 不可用时 `ingest_document` 仍然完成向量存储（不整体失败）
-- [ ] 结果包含来源标签：向量检索 / BM25 检索 / 混合检索
+- [x] 所有组件都缺失时行为与 Plan-01 完全一致（向后兼容）
+- [x] Neo4j 不可用时 `ingest_document` 仍然完成向量存储（不整体失败）
+- [x] 结果包含来源标签：向量检索 / BM25 检索 / 混合检索
 
 **Verification:**
-- [ ] `uv run pytest tests/test_kb_rag.py -x -v` 新增测试通过
-- [ ] `uv run pytest tests/test_kb_rag.py::TestGracefulDegradation -x -v` 通过
+- [x] `uv run pytest tests/test_kb_rag.py -x -v` 新增测试通过
+- [x] `uv run pytest tests/test_kb_rag.py::TestGracefulDegradation -x -v` 通过
 
 **Dependencies:** Task 2.2 + Task 2.3
 
@@ -207,4 +207,5 @@ Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索
 - Task 2.1 ✅ (GraphStore + Docker + 配置已完成)
 - Task 2.2 ✅ (EntityExtractor 已实现)
 - Task 2.3 ✅ (Retriever 已实现 — BM25 + 向量 + RRF + Reranker)
-- Task 2.4 (KBRAG 集成) 待实现
+- Task 2.4 ✅ (KBRAG 集成 — 构造、ingest、retrieve、graceful degradation)
+- Task 2.5 (全量回归 + Spec 更新) 待实现
