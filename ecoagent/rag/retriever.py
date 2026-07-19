@@ -54,6 +54,27 @@ class Retriever:
 
     # ── Public API ────────────────────────────────────────────
 
+    @classmethod
+    def from_config(cls) -> Retriever:
+        """从环境配置创建 Retriever 实例。
+
+        快捷方法，内部调用 ``load_config()`` 读取配置。
+        """
+        from ecoagent.config import load_config
+        from ecoagent.rag.embedding import EmbeddingService
+        from ecoagent.rag.vector_store import VectorStore
+
+        cfg = load_config()
+        vs = VectorStore.from_config()
+        emb = EmbeddingService.from_config()
+        return cls(
+            vector_store=vs,
+            embedding_service=emb,
+            reranker_api_key=cfg.reranker_api_key,
+            reranker_base_url=cfg.reranker_base_url,
+            reranker_model=cfg.reranker_model,
+        )
+
     def add_chunks(self, chunks: list[Chunk]) -> None:
         """添加 Chunk 列表到 BM25 索引池。
 
@@ -99,7 +120,7 @@ class Retriever:
                 logger.warning("Reranker failed, falling back to RRF top %d", top_k)
                 fused = fused[:top_k]
 
-        return fused[:top_k]
+        return _strip_tags(fused[:top_k])
 
     # ── BM25 ──────────────────────────────────────────────────
 

@@ -17,6 +17,9 @@ def clear_env(monkeypatch):
         "NEO4J_URI",
         "NEO4J_USER",
         "NEO4J_PASSWORD",
+        "SILICONFLOW_API_KEY",
+        "EMBEDDING_BASE_URL",
+        "RERANKER_BASE_URL",
     ):
         monkeypatch.delenv(key, raising=False)
     return monkeypatch

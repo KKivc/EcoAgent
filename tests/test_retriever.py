@@ -8,7 +8,8 @@ Tests follow vertical-slice pattern:
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+import pytest
+from unittest.mock import MagicMock, patch
 
 
 from ecoagent.rag.chunker import Chunk
@@ -346,10 +347,216 @@ class TestRetrieveCombined:
         """retrieve() returns at most top_k results."""
         retriever, vs = self._make_retriever(
             chunks=[
-                Chunk(content=f"文档内容 {i}", source="test.md", chunk_index=i)
-                for i in range(20)
+                Chunk(content=f"文档内容 {i}", source="test.md", chunk_index=i) for i in range(20)
             ]
         )
         vs.query.return_value = []
         results = retriever.retrieve("文档", top_k=3)
         assert len(results) <= 3
+
+
+# ── Slice 3: Reranker + graceful degradation ───────────────
+
+
+class TestReranker:
+    """Tests for reranker integration."""
+
+    def _make_retriever(
+        self, reranker_api_key="sk-test", reranker_base_url="https://test.api.com/v1"
+    ):
+        from ecoagent.rag.retriever import Retriever
+
+        vs = MagicMock()
+        emb = MagicMock()
+        emb._enabled = True
+        return Retriever(
+            vector_store=vs,
+            embedding_service=emb,
+            reranker_api_key=reranker_api_key,
+            reranker_base_url=reranker_base_url,
+            reranker_model="test-reranker",
+        )
+
+    def test_reranker_enabled_with_key(self):
+        """_reranker_enabled returns True when both key and base_url are set."""
+        retriever = self._make_retriever()
+        assert retriever._reranker_enabled()
+
+    def test_reranker_disabled_without_key(self):
+        """_reranker_enabled returns False when no API key."""
+        retriever = self._make_retriever(reranker_api_key="")
+        assert not retriever._reranker_enabled()
+
+    def test_reranker_disabled_without_url(self):
+        """_reranker_enabled returns False when no base_url."""
+        retriever = self._make_retriever(reranker_base_url="")
+        assert not retriever._reranker_enabled()
+
+    def test_rerank_empty_results_returns_empty(self):
+        """_rerank with empty results returns []."""
+        retriever = self._make_retriever()
+        assert retriever._rerank("query", []) == []
+
+    def test_rerank_http_error_raised(self):
+        """_rerank raises exception on HTTP error."""
+        import httpx
+
+        retriever = self._make_retriever()
+        results = [
+            {"content": "doc1", "score": 0.9, "source": "a.md", "chunk_index": 0},
+        ]
+        with patch("httpx.post") as mock_post:
+            mock_post.side_effect = httpx.HTTPError("connection error")
+            with pytest.raises(httpx.HTTPError):
+                retriever._rerank("query", results)
+
+
+class TestRerankerIntegration:
+    """Tests for _rerank HTTP calls with mocked responses."""
+
+    def _make_reranker_retriever(self):
+        from ecoagent.rag.retriever import Retriever
+
+        vs = MagicMock()
+        emb = MagicMock()
+        emb._enabled = True
+        return Retriever(
+            vector_store=vs,
+            embedding_service=emb,
+            reranker_api_key="sk-test",
+            reranker_base_url="https://test.api.com/v1",
+            reranker_model="test-reranker",
+        )
+
+    def test_rerank_with_siliconflow_response(self):
+        """_rerank parses SiliconFlow rerank API response."""
+
+        import httpx
+
+        retriever = self._make_reranker_retriever()
+        input_results = [
+            {"content": "doc A about returns", "score": 0.9, "source": "a.md", "chunk_index": 0},
+            {"content": "doc B about iphone", "score": 0.8, "source": "b.md", "chunk_index": 1},
+            {"content": "doc C about policy", "score": 0.7, "source": "c.md", "chunk_index": 2},
+        ]
+
+        # Mock: doc index 2 should rank highest after rerank
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.json.return_value = {
+            "results": [
+                {"index": 2, "relevance_score": 0.95},
+                {"index": 0, "relevance_score": 0.85},
+                {"index": 1, "relevance_score": 0.30},
+            ]
+        }
+
+        with patch("httpx.post", return_value=mock_response):
+            reranked = retriever._rerank("return policy", input_results, top_k=3)
+
+        assert len(reranked) == 3
+        # Doc C (index 2) should be first
+        assert reranked[0]["source"] == "c.md"
+        assert reranked[0]["score"] == 0.95
+        # Doc A (index 0) should be second
+        assert reranked[1]["source"] == "a.md"
+        assert reranked[1]["score"] == 0.85
+        # Doc B (index 1) should be last
+        assert reranked[2]["source"] == "b.md"
+        assert reranked[2]["score"] == 0.30
+
+    def test_rerank_tags_results(self):
+        """_rerank tags results with _retriever_tag='reranked'."""
+        import httpx
+
+        retriever = self._make_reranker_retriever()
+        input_results = [
+            {"content": "doc", "score": 0.9, "source": "a.md", "chunk_index": 0},
+        ]
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.json.return_value = {"results": [{"index": 0, "relevance_score": 0.95}]}
+
+        with patch("httpx.post", return_value=mock_response):
+            reranked = retriever._rerank("query", input_results, top_k=3)
+
+        assert reranked[0]["_retriever_tag"] == "reranked"
+
+    def test_rerank_respects_top_k(self):
+        """_rerank returns at most top_k results."""
+        import httpx
+
+        retriever = self._make_reranker_retriever()
+        input_results = [
+            {"content": f"doc {i}", "score": 0.9, "source": "a.md", "chunk_index": i}
+            for i in range(5)
+        ]
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.json.return_value = {
+            "results": [{"index": i, "relevance_score": 1.0 - i * 0.1} for i in range(5)]
+        }
+
+        with patch("httpx.post", return_value=mock_response):
+            reranked = retriever._rerank("query", input_results, top_k=2)
+
+        assert len(reranked) == 2
+
+
+class TestRetrieverFromConfig:
+    """Tests for Retriever.from_config() classmethod."""
+
+    def test_from_config_creates_instance(self, clear_env):
+        """from_config() returns a Retriever instance."""
+        from ecoagent.rag.retriever import Retriever
+
+        retriever = Retriever.from_config()
+        assert isinstance(retriever, Retriever)
+        assert retriever.vector_store is not None
+        assert retriever.embedding_service is not None
+
+    def test_from_config_sets_reranker_config(self, clear_env):
+        """from_config() reads reranker config from environment."""
+        from ecoagent.rag.retriever import Retriever
+
+        retriever = Retriever.from_config()
+        # When env is clean, reranker_api_key should be empty
+        assert isinstance(retriever._reranker_api_key, str)
+        assert "api.siliconflow.cn" in retriever._reranker_base_url
+
+
+class TestRetrieverGracefulDegradation:
+    """Tests for graceful degradation when components are disabled."""
+
+    def _make_retriever(self, chunks: list[Chunk] | None = None):
+        from ecoagent.rag.retriever import Retriever
+
+        vs = MagicMock()
+        emb = MagicMock()
+        emb._enabled = True
+        retriever = Retriever(vector_store=vs, embedding_service=emb)
+        if chunks:
+            retriever.add_chunks(chunks)
+        return retriever, vs, emb
+
+    def test_all_disabled_returns_empty(self):
+        """Both BM25 and vector disabled → retrieve() returns []."""
+        retriever, vs, emb = self._make_retriever()
+        emb._enabled = False
+        # No chunks added
+        results = retriever.retrieve("test")
+        assert results == []
+
+    def test_bm25_without_vector_when_no_chunks(self):
+        """No chunks and vector disabled → empty."""
+        retriever, vs, emb = self._make_retriever()
+        emb._enabled = False
+        results = retriever.retrieve("test")
+        assert results == []
+
+    def test_vector_only_no_bm25_chunks(self):
+        """No chunks added, vector enabled → uses vector alone."""
+        retriever, vs, emb = self._make_retriever()
+        vs.query.return_value = [
+            {"content": "vec result", "score": 0.9, "source": "a.md", "chunk_index": 0},
+        ]
+        results = retriever.retrieve("test", top_k=5)
+        assert len(results) == 1
+        assert results[0]["source"] == "a.md"
