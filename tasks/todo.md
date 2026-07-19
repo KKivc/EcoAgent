@@ -39,7 +39,7 @@ Plan-02 目标：在向量检索基础上增加实体知识图谱和混合检索
 
 **Verification:**
 - [x] `uv run pytest tests/test_graph_store.py -x -v` 通过
-- [ ] 手动验证：`docker compose up -d` → Neo4j Browser localhost:7474 可访问
+- [x] 手动验证：`docker compose up -d` → Neo4j Browser localhost:7474 可访问
 
 **Dependencies:** None
 
