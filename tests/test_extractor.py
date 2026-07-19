@@ -7,10 +7,12 @@ Tests follow the VLMDescriber/GraphStore testing pattern:
 
 from __future__ import annotations
 
+import json
 import logging
 
 import pytest
 
+from ecoagent.infra.llm import LLMResponse
 from ecoagent.rag.extractor import (
     RELATION_TYPES,
     EntityExtractor,
@@ -91,21 +93,224 @@ class TestEntityExtractorDisabled:
         assert "LLM client" in caplog.text
 
 
-class TestEntityExtractorEnabled:
-    """Tests when LLM is configured — basic construction."""
+class TestEntityExtractorLLMCall:
+    """Tests for LLM invocation, JSON parsing, dedup, aggregation.
+
+    These tests mock ``llm_client.chat()`` to return controlled responses.
+    """
 
     @pytest.mark.asyncio
-    async def test_extract_returns_empty_when_not_yet_impl(self, mock_llm_client):
-        """With real LLM client, extract returns ([], []) until Slice 2."""
-        extractor = EntityExtractor(llm_client=mock_llm_client)
-        assert extractor._enabled
+    async def test_calls_llm_with_system_and_user_messages(self, mock_llm_client):
+        """LLM is called with system prompt and chunk content."""
+        mock_llm_client.chat.return_value = LLMResponse(
+            content='{"entities": [], "relations": []}',
+        )
 
+        extractor = EntityExtractor(llm_client=mock_llm_client)
         chunks = [
-            FakeChunk("iPhone 15 是一款手机", "products.md", 0),
+            FakeChunk("iPhone 15 是一款出色的智能手机", "products.md", 0),
         ]
+        await extractor.extract(chunks)
+
+        # Verify the LLM was called
+        mock_llm_client.chat.assert_called_once()
+        call_args = mock_llm_client.chat.call_args
+
+        # Extract messages from kwargs or positional args
+        if "messages" in call_args[1]:
+            messages = call_args[1]["messages"]
+        else:
+            messages = call_args[0][0]
+
+        # Should have at least 2 messages: system + user
+        assert len(messages) >= 2
+        assert messages[0].role == "system"
+        assert messages[-1].role == "user"
+
+        # System message should mention entity types
+        system_content = messages[0].content
+        assert "Product" in system_content
+        assert "BELONGS_TO" in system_content
+
+        # User message should contain chunk content
+        user_content = messages[-1].content
+        assert "iPhone 15" in user_content
+
+    @pytest.mark.asyncio
+    async def test_returns_parsed_entities(self, mock_llm_client):
+        """LLM response JSON is parsed into entities and relations."""
+        mock_llm_client.chat.return_value = LLMResponse(
+            content=json.dumps(
+                {
+                    "entities": [
+                        {"type": "Product", "name": "iPhone 15", "properties": {"price": 699}},
+                        {"type": "Brand", "name": "Apple", "properties": {}},
+                    ],
+                    "relations": [
+                        {
+                            "subject_type": "Product",
+                            "subject_name": "iPhone 15",
+                            "type": "BELONGS_TO",
+                            "object_type": "Brand",
+                            "object_name": "Apple",
+                            "properties": {},
+                        },
+                    ],
+                }
+            ),
+        )
+
+        extractor = EntityExtractor(llm_client=mock_llm_client)
+        chunks = [FakeChunk("iPhone 15 by Apple", "products.md")]
         entities, relations = await extractor.extract(chunks)
+
+        assert len(entities) == 2
+        assert entities[0]["type"] == "Product"
+        assert entities[0]["name"] == "iPhone 15"
+        assert entities[0]["properties"]["price"] == 699
+        assert entities[1]["type"] == "Brand"
+        assert entities[1]["name"] == "Apple"
+
+        assert len(relations) == 1
+        assert relations[0]["subject_type"] == "Product"
+        assert relations[0]["subject_name"] == "iPhone 15"
+        assert relations[0]["type"] == "BELONGS_TO"
+        assert relations[0]["object_type"] == "Brand"
+        assert relations[0]["object_name"] == "Apple"
+
+    @pytest.mark.asyncio
+    async def test_json_parse_failure_returns_empty(self, mock_llm_client):
+        """Invalid JSON from LLM → returns ([], []), no exception."""
+        mock_llm_client.chat.return_value = LLMResponse(content="not valid json{{{")
+
+        extractor = EntityExtractor(llm_client=mock_llm_client)
+        chunks = [FakeChunk("some content", "test.md")]
+        entities, relations = await extractor.extract(chunks)
+
         assert entities == []
         assert relations == []
+
+    @pytest.mark.asyncio
+    async def test_llm_api_error_returns_empty(self, mock_llm_client):
+        """LLM API raises RuntimeError → returns ([], []), no exception."""
+        mock_llm_client.chat.side_effect = RuntimeError("API timeout")
+
+        extractor = EntityExtractor(llm_client=mock_llm_client)
+        chunks = [FakeChunk("some content", "test.md")]
+        entities, relations = await extractor.extract(chunks)
+
+        assert entities == []
+        assert relations == []
+
+    @pytest.mark.asyncio
+    async def test_llm_returns_none_content_returns_empty(self, mock_llm_client):
+        """LLM response has None content → returns ([], [])."""
+        mock_llm_client.chat.return_value = LLMResponse(content=None)
+
+        extractor = EntityExtractor(llm_client=mock_llm_client)
+        chunks = [FakeChunk("some content", "test.md")]
+        entities, relations = await extractor.extract(chunks)
+
+        assert entities == []
+        assert relations == []
+
+    @pytest.mark.asyncio
+    async def test_dedup_same_entity_name(self, mock_llm_client):
+        """Same entity (type + name) appearing twice → deduplicated.
+
+        The LLM response doesn't carry per-entity source info, so we
+        deduplicate by (type, name) regardless of source file.
+        """
+        mock_llm_client.chat.return_value = LLMResponse(
+            content=json.dumps(
+                {
+                    "entities": [
+                        {"type": "Product", "name": "iPhone 15", "properties": {}},
+                        {"type": "Product", "name": "iPhone 15", "properties": {}},
+                        {"type": "Brand", "name": "Apple", "properties": {}},
+                    ],
+                    "relations": [],
+                }
+            ),
+        )
+
+        extractor = EntityExtractor(llm_client=mock_llm_client)
+        chunks = [FakeChunk("iPhone 15 by Apple", "products.md")]
+        entities, relations = await extractor.extract(chunks)
+
+        # "iPhone 15" appears twice → deduplicated to 1
+        # "Apple" is unique → total 2
+        assert len(entities) == 2
+        names = [e["name"] for e in entities]
+        assert sorted(names) == sorted(["iPhone 15", "Apple"])
+
+    @pytest.mark.asyncio
+    async def test_dedup_cross_file_same_name(self, mock_llm_client):
+        """Same entity (type + name) from different chunks → deduplicated."""
+        mock_llm_client.chat.return_value = LLMResponse(
+            content=json.dumps(
+                {
+                    "entities": [
+                        {"type": "Product", "name": "iPhone 15", "properties": {}},
+                        {"type": "Product", "name": "iPhone 15", "properties": {}},
+                    ],
+                    "relations": [],
+                }
+            ),
+        )
+
+        extractor = EntityExtractor(llm_client=mock_llm_client)
+        # Two chunks from different sources, but LLM returned same entity twice
+        chunks = [
+            FakeChunk("iPhone 15 details", "phones.md", 0),
+            FakeChunk("iPhone 15 review", "reviews.md", 0),
+        ]
+        entities, relations = await extractor.extract(chunks)
+
+        # Same (type, name) → deduplicated
+        assert len(entities) == 1
+
+    @pytest.mark.asyncio
+    async def test_aggregates_multiple_chunks(self, mock_llm_client):
+        """All chunks content is included in the LLM prompt."""
+        mock_llm_client.chat.return_value = LLMResponse(
+            content=json.dumps({"entities": [], "relations": []}),
+        )
+
+        extractor = EntityExtractor(llm_client=mock_llm_client)
+        chunks = [
+            FakeChunk("iPhone 15 是苹果手机", "products.md", 0),
+            FakeChunk("华为 Mate 60 是竞品", "products.md", 1),
+            FakeChunk("退货政策是 7 天无理由", "policy.md", 0),
+        ]
+        await extractor.extract(chunks)
+
+        call_args = mock_llm_client.chat.call_args
+        if "messages" in call_args[1]:
+            messages = call_args[1]["messages"]
+        else:
+            messages = call_args[0][0]
+
+        user_content = messages[-1].content
+        # All chunk sources should be mentioned
+        assert "products.md" in user_content
+        assert "iPhone 15" in user_content
+        assert "华为 Mate 60" in user_content
+        assert "退货政策" in user_content
+
+    @pytest.mark.asyncio
+    async def test_uses_low_temperature(self, mock_llm_client):
+        """EntityExtractor uses temperature=0 for deterministic extraction."""
+        mock_llm_client.chat.return_value = LLMResponse(
+            content=json.dumps({"entities": [], "relations": []}),
+        )
+
+        extractor = EntityExtractor(llm_client=mock_llm_client)
+        chunks = [FakeChunk("content", "test.md")]
+        await extractor.extract(chunks)
+
+        call_kwargs = mock_llm_client.chat.call_args[1]
+        assert call_kwargs.get("temperature") == 0
 
 
 # ── Test helpers ─────────────────────────────────
