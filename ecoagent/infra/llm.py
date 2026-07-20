@@ -21,7 +21,16 @@ class Message:
     """聊天消息"""
 
     role: str
-    content: str
+    """消息角色：system / user / assistant / tool。"""
+
+    content: str | None = None
+    """消息内容（tool_calls 消息可以为 None）。"""
+
+    tool_call_id: str | None = None
+    """工具调用 ID（仅 tool 角色需要）。"""
+
+    tool_calls: list | None = None
+    """工具调用列表（仅 assistant 角色需要，OpenAI 格式）。"""
 
 
 @dataclass(frozen=True)
@@ -180,9 +189,20 @@ class OpenAIClient(LLMClient):
         max_tokens: int | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
+        msg_dicts: list[dict] = []
+        for m in messages:
+            d: dict = {"role": m.role}
+            if m.content is not None:
+                d["content"] = m.content
+            if m.tool_call_id:
+                d["tool_call_id"] = m.tool_call_id
+            if m.tool_calls:
+                d["tool_calls"] = m.tool_calls
+            msg_dicts.append(d)
+
         params: dict[str, Any] = {
             "model": self._config.llm_model,
-            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "messages": msg_dicts,
             "temperature": temperature,
         }
         if max_tokens is not None:
