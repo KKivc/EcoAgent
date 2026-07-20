@@ -1,6 +1,7 @@
-"""BaseWorkerAgent 数据模型 — WorkerContext & WorkerResult"""
+"""BaseWorkerAgent — 抽象基类与数据模型。"""
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -43,3 +44,56 @@ class WorkerResult:
     def success(self) -> bool:
         """是否执行成功（无错误）。"""
         return self.error is None
+
+
+class BaseWorkerAgent(ABC):
+    """Worker Agent 抽象基类。
+
+    所有领域 Worker（ProductAgent / OrderAgent / PolicyAgent）继承此类，
+    实现各自的 name、system_prompt、available_tools 和 process 方法。
+    """
+
+    @property
+    @abstractmethod
+    def name(self) -> str:
+        """Worker 唯一标识名称（如 "product"、"order"、"policy"）。"""
+        ...
+
+    @property
+    @abstractmethod
+    def system_prompt(self) -> str:
+        """Worker 系统 Prompt。"""
+        ...
+
+    @property
+    @abstractmethod
+    def available_tools(self) -> list[str]:
+        """Worker 可使用的工具名称列表（对应 ToolRegistry 中的注册名）。"""
+        ...
+
+    @abstractmethod
+    async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
+        """执行 Worker 处理流程。
+
+        Args:
+            user_input: 用户输入文本。
+            context: Worker 执行上下文。
+
+        Returns:
+            WorkerResult — 包含响应、消息历史、错误信息、执行追踪。
+        """
+        ...
+
+    def validate_config(self, context: WorkerContext) -> str | None:
+        """验证配置是否满足运行条件。
+
+        默认检查 LLM API key 是否存在。
+        子类可覆盖以扩展校验。
+
+        Returns:
+            None 表示配置有效，str 表示错误信息。
+        """
+        api_key = context.config.get("api_key") or context.config.get("LLM_API_KEY")
+        if not api_key:
+            return "LLM not configured"
+        return None

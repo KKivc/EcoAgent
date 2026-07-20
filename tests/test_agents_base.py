@@ -1,9 +1,16 @@
-"""Tests — BaseWorkerAgent data structures (Slice 1)"""
+"""Tests — BaseWorkerAgent (Slice 1: data structures, Slice 2: abstract class)"""
 from __future__ import annotations
+
+from abc import ABC
+from typing import Any
 
 import pytest
 
-from ecoagent.agent.agents.base import WorkerContext, WorkerResult
+from ecoagent.agent.agents.base import (
+    BaseWorkerAgent,
+    WorkerContext,
+    WorkerResult,
+)
 
 
 class TestWorkerContext:
@@ -87,3 +94,134 @@ class TestWorkerResult:
         r2 = WorkerResult()
         r1.messages.append({"role": "user", "content": "hi"})
         assert len(r2.messages) == 0  # 不共享
+
+
+# ── 辅助：最小 Worker 实现（跨测试复用） ─────────────
+
+
+class _ConcreteWorker(BaseWorkerAgent):
+    """最小化的 BaseWorkerAgent 实现，用于接口测试。"""
+
+    @property
+    def name(self) -> str:
+        return "test_worker"
+
+    @property
+    def system_prompt(self) -> str:
+        return "你是一个测试 Worker。"
+
+    @property
+    def available_tools(self) -> list[str]:
+        return ["test_tool"]
+
+    async def process(
+        self, user_input: str, context: WorkerContext
+    ) -> WorkerResult:
+        return WorkerResult(response=f"processed: {user_input}")
+
+
+class TestBaseWorkerAgentAbstract:
+    """BaseWorkerAgent 抽象基类接口验证。"""
+
+    def test_cannot_instantiate_directly(self):
+        """BaseWorkerAgent 不可直接实例化。"""
+        with pytest.raises(TypeError):
+            BaseWorkerAgent()  # type: ignore
+
+    def test_is_abc(self):
+        """BaseWorkerAgent 是 ABC 的子类。"""
+        assert issubclass(BaseWorkerAgent, ABC)
+
+    def test_name_is_abstract(self):
+        """name 是抽象属性。"""
+
+        class MissingName(BaseWorkerAgent):  # type: ignore
+            @property
+            def system_prompt(self) -> str:
+                return ""
+            @property
+            def available_tools(self) -> list[str]:
+                return []
+            async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
+                return WorkerResult()
+
+        with pytest.raises(TypeError):
+            MissingName()
+
+    def test_process_is_abstract(self):
+        """process 是抽象方法。"""
+
+        class MissingProcess(BaseWorkerAgent):  # type: ignore
+            @property
+            def name(self) -> str:
+                return "x"
+            @property
+            def system_prompt(self) -> str:
+                return ""
+            @property
+            def available_tools(self) -> list[str]:
+                return []
+
+        with pytest.raises(TypeError):
+            MissingProcess()
+
+    def test_concrete_worker_can_be_instantiated(self):
+        """实现所有抽象方法的类可实例化。"""
+        w = _ConcreteWorker()
+        assert isinstance(w, BaseWorkerAgent)
+
+    def test_concrete_worker_returns_name(self):
+        """name 属性返回正确值。"""
+        w = _ConcreteWorker()
+        assert w.name == "test_worker"
+
+    def test_concrete_worker_returns_system_prompt(self):
+        """system_prompt 属性返回正确值。"""
+        w = _ConcreteWorker()
+        assert w.system_prompt == "你是一个测试 Worker。"
+
+    def test_concrete_worker_returns_available_tools(self):
+        """available_tools 属性返回工具列表。"""
+        w = _ConcreteWorker()
+        assert w.available_tools == ["test_tool"]
+
+
+@pytest.mark.asyncio
+async def test_concrete_worker_process():
+    """process 方法可运行并返回 WorkerResult。"""
+    w = _ConcreteWorker()
+    ctx = WorkerContext(config={"api_key": "sk-test"})
+    result = await w.process("hello", ctx)
+    assert isinstance(result, WorkerResult)
+    assert result.response == "processed: hello"
+    assert result.success is True
+
+
+class TestValidateConfig:
+    """BaseWorkerAgent.validate_config 方法测试。"""
+
+    def test_validate_config_returns_none_when_api_key_present(self):
+        """api_key 存在时返回 None。"""
+        w = _ConcreteWorker()
+        ctx = WorkerContext(config={"api_key": "sk-valid"})
+        assert w.validate_config(ctx) is None
+
+    def test_validate_config_returns_none_when_llm_api_key_present(self):
+        """LLM_API_KEY 存在时也返回 None（兼容键名）。"""
+        w = _ConcreteWorker()
+        ctx = WorkerContext(config={"LLM_API_KEY": "sk-valid"})
+        assert w.validate_config(ctx) is None
+
+    def test_validate_config_returns_error_when_no_api_key(self):
+        """缺少 api_key 时返回错误信息。"""
+        w = _ConcreteWorker()
+        ctx = WorkerContext(config={})
+        err = w.validate_config(ctx)
+        assert err is not None
+        assert "LLM not configured" in err
+
+    def test_validate_config_returns_error_when_config_empty(self):
+        """空 config 也返回错误。"""
+        w = _ConcreteWorker()
+        ctx = WorkerContext(config={})
+        assert w.validate_config(ctx) is not None
