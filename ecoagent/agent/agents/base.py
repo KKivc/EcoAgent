@@ -1,13 +1,16 @@
 """BaseWorkerAgent — 抽象基类与数据模型。"""
 from __future__ import annotations
 
+import asyncio
+import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ecoagent.infra.llm import LLMClient
+from ecoagent.infra.llm import LLMClient, Message
+from ecoagent.tools.registry import ToolRegistry
 
 
 @dataclass
@@ -22,6 +25,9 @@ class WorkerContext:
 
     llm_client: LLMClient | None = None
     """LLM 客户端（可选，Worker 自行创建时可为 None）。"""
+
+    tool_registry: ToolRegistry | None = None
+    """工具注册表（可选，用于执行 Worker 工具）。"""
 
 
 @dataclass
@@ -65,15 +71,23 @@ class BaseWorkerAgent(ABC):
         """Worker 系统 Prompt。"""
         ...
 
+    MAX_REACT_ROUNDS: int = 5
+    """ReAct 循环最大轮次。"""
+
+    TOOL_TIMEOUT: int = 10
+    """单次工具执行超时（秒）。"""
+
     @property
     @abstractmethod
     def available_tools(self) -> list[str]:
         """Worker 可使用的工具名称列表（对应 ToolRegistry 中的注册名）。"""
         ...
 
-    @abstractmethod
     async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
-        """执行 Worker 处理流程。
+        """执行 Worker 处理流程（ReAct 循环）。
+
+        内部 ReAct 循环：call_llm → execute_tools → should_continue（最多 MAX_REACT_ROUNDS 轮）。
+        所有异常捕获后返回 WorkerResult(error=...)，不抛出。
 
         Args:
             user_input: 用户输入文本。
@@ -82,7 +96,140 @@ class BaseWorkerAgent(ABC):
         Returns:
             WorkerResult — 包含响应、消息历史、错误信息、执行追踪。
         """
-        ...
+        # 1. 配置校验
+        config_err = self.validate_config(context)
+        if config_err:
+            return WorkerResult(error=config_err)
+
+        # 2. 收集运行时依赖
+        llm_client = context.llm_client
+        tool_reg = context.tool_registry
+        if not llm_client:
+            return WorkerResult(error="LLM client not available")
+        if not tool_reg:
+            return WorkerResult(error="ToolRegistry not available")
+
+        # 3. 准备 OpenAI 工具定义
+        openai_tools = [
+            t for t in tool_reg.list_openai_tools()
+            if t["function"]["name"] in self.available_tools
+        ]
+
+        # 4. 初始化消息列表
+        all_messages: list[Message] = [
+            Message(role="system", content=self.system_prompt),
+            Message(role="user", content=user_input),
+        ]
+
+        trace_steps: list[dict] = []
+        final_response = ""
+
+        # 5. ReAct 循环
+        for round_idx in range(self.MAX_REACT_ROUNDS):
+            try:
+                response = await llm_client.chat_with_tools(
+                    messages=all_messages,
+                    tools=openai_tools,
+                )
+            except Exception as e:
+                return WorkerResult(
+                    error=f"LLM call failed: {e}",
+                    messages=self._messages_to_dicts(all_messages),
+                    trace_steps=trace_steps,
+                )
+
+            trace_steps.append({
+                "round": round_idx,
+                "type": "llm_call",
+                "tool_calls": bool(response.tool_calls),
+                "finish_reason": response.finish_reason,
+            })
+
+            # 5a. 无 tool_calls → 最终回复
+            if not response.tool_calls:
+                final_response = response.content or ""
+                break
+
+            # 5b. 有 tool_calls → 添加 assistant 消息并执行工具
+            all_messages.append(Message(
+                role="assistant",
+                content=response.content,
+                tool_calls=[
+                    {
+                        "id": tc.id,
+                        "type": tc.type,
+                        "function": tc.function,
+                    }
+                    for tc in response.tool_calls
+                ],
+            ))
+
+            for tc in response.tool_calls:
+                fn_info = tc.function or {}
+                fn_name = fn_info.get("name", "")
+                fn_args = fn_info.get("arguments", "{}")
+
+                # 解析参数
+                try:
+                    kwargs = json.loads(fn_args) if isinstance(fn_args, str) else fn_args
+                except json.JSONDecodeError:
+                    kwargs = {}
+
+                # 执行工具（带超时）
+                trace_steps.append({
+                    "round": round_idx,
+                    "type": "tool_execution",
+                    "tool": fn_name,
+                    "arguments": kwargs,
+                })
+
+                try:
+                    result = await asyncio.wait_for(
+                        tool_reg.execute(fn_name, **kwargs),
+                        timeout=self.TOOL_TIMEOUT,
+                    )
+                except asyncio.TimeoutError:
+                    result = f"工具 '{fn_name}' 执行超时（{self.TOOL_TIMEOUT}s）"
+                except Exception as e:
+                    result = f"工具 '{fn_name}' 执行错误: {e}"
+
+                all_messages.append(Message(
+                    role="tool",
+                    content=str(result),
+                    tool_call_id=tc.id,
+                ))
+
+                trace_steps.append({
+                    "round": round_idx,
+                    "type": "tool_result",
+                    "tool": fn_name,
+                })
+
+        else:
+            # 循环正常结束（达到 MAX_REACT_ROUNDS 未 break）
+            final_response = final_response or "（已达到处理轮次上限，请重新描述您的问题）"
+
+        return WorkerResult(
+            response=final_response,
+            messages=self._messages_to_dicts(all_messages),
+            trace_steps=trace_steps,
+        )
+
+    # ── 内部工具方法 ─────────────────────────────────────
+
+    def _messages_to_dicts(self, messages: list[Message]) -> list[dict]:
+        """将 Message 列表转换为可序列化的 dict 列表（用于 WorkerResult.messages）。"""
+        result = []
+        for m in messages:
+            d: dict = {"role": m.role}
+            if m.content is not None:
+                d["content"] = m.content
+            if m.tool_call_id:
+                d["tool_call_id"] = m.tool_call_id
+            if m.tool_calls:
+                d["tool_calls"] = m.tool_calls
+            result.append(d)
+        return result
 
     def validate_config(self, context: WorkerContext) -> str | None:
         """验证配置是否满足运行条件。
