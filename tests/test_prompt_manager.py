@@ -73,7 +73,15 @@ class TestPromptManager:
         pm = PromptManager(prompts_dir=str(_TEST_PROMPTS))
         all_p = pm.all_prompts()
         assert isinstance(all_p, dict)
-        assert set(all_p.keys()) == {"router", "product", "order", "policy", "evaluator", "vlm"}
+        assert set(all_p.keys()) == {
+            "router",
+            "product",
+            "order",
+            "policy",
+            "evaluator",
+            "vlm",
+            "extract_system",
+        }
 
     def test_all_prompts_all_non_empty(self):
         """all_prompts() 中每个值都是非空字符串"""

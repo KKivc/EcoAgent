@@ -14,6 +14,10 @@ def _read_prompt(name: str) -> str:
 EXTRACT_SYSTEM_PROMPT = _read_prompt("extract_system")
 """System prompt for entity/relation extraction."""
 
+ROUTING_SYSTEM_PROMPT = _read_prompt("router")
+"""System prompt for Supervisor intent routing."""
+
 __all__ = [
     "EXTRACT_SYSTEM_PROMPT",
+    "ROUTING_SYSTEM_PROMPT",
 ]

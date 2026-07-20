@@ -10,35 +10,7 @@ from langchain_core.messages import BaseMessage as LangChainBaseMessage
 
 from ecoagent.agent.state import SupervisorState
 from ecoagent.infra.llm import LLMClient, Message
-
-
-# ── 路由提示词 ────────────────────────────────────────
-
-
-ROUTING_SYSTEM_PROMPT = """你是一个电商客服系统的意图路由分类器。
-
-请判断用户意图属于以下哪个类别：
-- product: 商品咨询（搜索、比较、推荐、详情、价格）
-- order: 订单售后（查询、退换货、物流追踪、取消订单）
-- policy: 政策咨询（退换货政策、配送说明、会员权益）
-- mixed: 综合问题（同时涉及多个类别）
-- general: 其他（问候、闲聊、无法归类的请求）
-
-判断原则：
-1. 优先单一类别，除非确实明显涉及多个领域
-2. general 用于无法归类的输入或纯问候
-3. 结合对话历史上下文消歧
-4. 如果用户同时提到多个类别（如查订单+搜商品），使用 mixed
-
-输出格式（仅返回 JSON，不要有其他内容）：
-- 单一类别：{{"decision": "product"}}
-- 混合类别：{{"decision": "mixed", "plan": ["order", "product"]}}
-  （plan 数组按优先级降序排列，最紧急的在前）
-
-对话历史：
-{chat_history}
-
-用户输入：{user_input}"""
+from ecoagent.infra.prompts import ROUTING_SYSTEM_PROMPT
 
 
 def _format_chat_history(messages: list[LangChainBaseMessage]) -> str:
@@ -99,6 +71,8 @@ async def route_intent(
 ) -> tuple[str, list[str] | None]:
     """分析用户意图，返回 (routing_decision, plan)。
 
+    调用llm
+
     Args:
         messages: 对话历史（LangChain BaseMessage 列表）。
         llm_client: LLM 客户端。
@@ -118,9 +92,9 @@ async def route_intent(
     # 格式化历史（排除最后一条 user 消息）
     history_text = _format_chat_history(chat_history[:-1]) if len(chat_history) > 1 else "(无历史)"
 
-    prompt = ROUTING_SYSTEM_PROMPT.format(
-        chat_history=history_text,
-        user_input=user_input,
+    prompt = (
+        ROUTING_SYSTEM_PROMPT.replace("{chat_history}", history_text)
+        .replace("{user_input}", user_input)
     )
 
     infra_messages = [Message(role="user", content=prompt)]

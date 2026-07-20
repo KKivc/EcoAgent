@@ -128,6 +128,7 @@ Plan-03 目标：升级到 Supervisor-Worker 多 Agent 架构，实现领域隔�
 - [ ] 所有 Worker 不可用 → 回复 "系统暂时无法处理"
 - [ ] 部分 Worker 失败 → 回复中标注失败部分
 - [ ] LLM 路由失败 → general，不调度 Worker
+- [ ] 所有 LLM prompt（路由/Worker/synthesize）从 `ecoagent/infra/prompts/*.md` 加载，不硬编码
 - [ ] Trace 集成：每个 Node 记录 TraceStep，Worker tool_calls 嵌入
 - [ ] CustomerServiceAgent.chat() 走 Supervisor 图
 - [ ] 向后兼容：现有测试全部通过
@@ -141,6 +142,8 @@ Plan-03 目标：升级到 Supervisor-Worker 多 Agent 架构，实现领域隔�
 - `ecoagent/agent/__init__.py` — 更新
 - `ecoagent/agent/graph.py` — 更新
 - `ecoagent/agent/supervisor.py` — 更新
+- `ecoagent/infra/prompts/router.md` — 更新
+- `ecoagent/infra/prompts/synthesize.md` — 新建
 - `tests/test_agent.py` — 新增 Supervisor 集成测试类
 
 **Estimated scope:** Medium (3 文件)

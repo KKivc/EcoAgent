@@ -1,253 +1,402 @@
-# Implementation Plan: Plan-02 — 图谱增强检索
+# Plan-03: Supervisor + Worker Agents 实现计划
 
-## Overview
+## Context
 
-在 Plan-01（纯向量 RAG）基础上增加三个能力：
-1. **知识图谱（Neo4j）** — 存储商品/品类/政策/品牌/操作实体及其关系
-2. **实体提取（LLM）** — 文档入库时自动提取实体和关系
-3. **混合检索（BM25+向量+RRF+Rerank）** — 提升检索质量
+Plan-01 和 Plan-02 已完成纯向量 RAG 和图谱增强检索。当前 Agent 是单 Agent 模式（CustomerServiceAgent），所有 8 个工具在同一 Agent 中。Plan-03 的目标是升级为 Supervisor-Worker 多 Agent 架构，增强可扩展性和领域隔离。
 
-使 `KBRAG.retrieve("华为手机")` 同时返回文本段和实体关联信息。
+**需特别关注**：边界条件（路由不确定性/无匹配）、异常处理（Worker 崩溃/LLM 失败）、并发（多用户/共享状态）、数据库一致性（异步事务/竞争条件）、架构正确性。
 
 ---
 
-## Architecture Decisions
+## Architecture
 
-### 1. GraphStore 遵循现有 graceful degradation 模式
-- 同 VLMDescriber：`neo4j_uri` 为空或在连接失败时设置 `_enabled=False`
-- 所有方法在 disabled 状态下返回空结果（`[]`），记录警告
-- 构造函数不做网络操作，Neo4j 连接延迟到第一次操作
+### 模式选型: Supervisor + WorkerRegistry 可拔插链路
 
-### 2. EntityExtractor 使用 LLM `chat()` + JSON 提示
-- 不使用 `chat_with_tools`（实体提取是纯生成任务，不需要工具调用）
-- 固定 5 实体 × 4 关系 schema，在 system prompt 中定义
-- 提取结果解析为 `(entities: list[dict], relations: list[dict])`
-- async（LLMClient 是 async）
-
-### 3. Retriever 采用组合模式
-- 向量搜索委托给现有的 `VectorStore.query()`，**Retriever 内部**为混合检索调用 `top_k=10` 作为召回池
-  - 纯向量模式（KBRAG 未配置 Retriever）时，`KBRAG.retrieve()` 直接调 `VectorStore.query(top_k=5)`，与 Plan-01 行为一致
-- BM25 使用 `rank-bm25` 库 + **jieba 分词**，召回 **top 15**
-- RRF：`score = 1 / (k + rank)`，k=60，去重合并 **25 条**
-- RRF 后删除最低分 10 条，保留 **15 条**送 Reranker
-- Reranker：httpx POST 到 siliconflow rerank API，精排 **15 → 5 条**
-- 最终输出 top 5；任一组件不可用时 graceful skip
-
-### 4. KBRAG 扩展保持完全向后兼容
-- `graph_store`、`extractor`、`retriever` 都是可选参数，默认 None
-- `from_config()` 在 `neo4j_uri` 为空时不创建这些组件
-- 组件不存在时回退为纯向量行为（Plan-01 行为不变）
-
-### 5. Entity/Relation Schema（固定，不扩展）
-
-| 实体类型 | 说明 | 示例 |
-|----------|------|------|
-| `Product` | 商品 | iPhone 15, 华为 Mate 60 |
-| `Category` | 品类 | 手机, 笔记本电脑 |
-| `Policy` | 政策规则 | 7天无理由退货, 会员折扣 |
-| `Brand` | 品牌 | Apple, 华为 |
-| `Action` | 操作/流程 | 退货流程, 退款流程 |
-
-| 关系类型 | 主语 | 宾语 | 示例 |
-|----------|------|------|------|
-| `BELONGS_TO` | Product | Category | iPhone 15 → 手机 |
-| `HAS_POLICY` | Product/Category | Policy | 手机 → 7天无理由退货 |
-| `RELATED_TO` | Product | Product | iPhone 15 → MagSafe 充电器 |
-| `REQUIRES` | Action | Policy/Product | 退货流程 → 商品完好 |
-
----
-
-## Task List
-
-### Phase 1: Foundation
-
-#### Task 2.1: Neo4j GraphStore + Docker + 配置
-
-**Description:** 添加 Neo4j 依赖，创建 docker-compose.yml，实现 GraphStore 封装类。
-
-**Acceptance criteria:**
-- [ ] `docker compose up -d` 启动 Neo4j 容器
-- [ ] `GraphStore(uri, user, password)` 成功连接到 Neo4j
-- [ ] `upsert_entity("Product", "iPhone 15", {"price": 6999})` 创建/更新节点
-- [ ] `upsert_relation("Product", "iPhone 15", "BELONGS_TO", "Category", "手机")` 创建关系
-- [ ] `query_entities("Product", name="iPhone 15")` 返回匹配实体
-- [ ] `query_related("Product", "iPhone 15")` 返回关联实体和关系
-- [ ] `neo4j_uri` 为空时 graceful skip，记录 warning
-- [ ] 连接失败时 graceful skip，记录 warning，不抛异常
-- [ ] `close()` 释放连接
-
-**Files likely touched:**
-- `pyproject.toml`（+ `neo4j` 依赖）
-- `docker-compose.yml`（新建）
-- `ecoagent/config.py`（+ `neo4j_uri/user/password` 字段）
-- `.env.example`（+ Neo4j 配置项）
-- `ecoagent/rag/graph_store.py`（新建）
-- `tests/test_graph_store.py`（新建）
-
-**Estimated scope:** Medium (4 files + 1 new + 1 test file)
-
----
-
-#### Task 2.2: EntityExtractor — LLM 实体关系提取
-
-**Description:** 基于 LLMClient 从文档 Chunks 中提取预定义实体和关系。
-
-**Acceptance criteria:**
-- [ ] `EntityExtractor(llm_client)` 初始化
-- [ ] `extract(chunks: list[Chunk])` → `(entities, relations)`
-- [ ] 每个 entity 结构：`{"type": "Product", "name": "iPhone 15", "properties": {...}}`
-- [ ] 每个 relation 结构：`{"subject_type": "Product", "subject_name": "iPhone 15", "type": "BELONGS_TO", "object_type": "Category", "object_name": "手机", "properties": {...}}`
-- [ ] 只为匹配的实体类型/关系类型提取
-- [ ] LLM API key 未配置时 graceful skip，返回 `([], [])`
-- [ ] LLM 返回格式异常时优雅降级，不抛异常
-- [ ] 使用 `config.llm_*` 配置（与 Agent 共用 LLM）
-
-**Files likely touched:**
-- `ecoagent/rag/extractor.py`（新建）
-- `ecoagent/rag/__init__.py`（+ 导出）
-- `tests/test_extractor.py`（新建）
-
-**Estimated scope:** Medium (2 files + 1 test)
-
----
-
-#### Task 2.3: Retriever — BM25 + 向量 + RRF + Reranker
-
-**Description:** 实现混合检索器，组合向量检索和 BM25 稀疏检索。
-
-**Acceptance criteria:**
-- [ ] `Retriever(vector_store, embedding_service, reranker_cfg=None)` 初始化
-- [ ] `add_chunks(chunks)` 更新 BM25（jieba 分词）索引
-- [ ] `retrieve(query, top_k=5)` 返回 `[{content, score, source, chunk_index, metadata}, ...]`
-
-**检索管线：**
-1. 向量检索 → **top 10**
-2. BM25 检索（jieba 分词 + BM25Okapi） → **top 15**
-3. RRF 融合 25 条 → 保留 **top 15**（删最低分 10 条）
-4. Reranker（siliconflow `POST /rerank`）精排 **15 → 5 条**
-5. 输出 top 5
-
-- [ ] BM25 索引首次查询时懒构建
-- [ ] RRF：`score = 1 / (60 + rank)`，无加权偏置
-- [ ] Embedding API key 缺失时跳过向量检索（纯 BM25 → Rerank）
-- [ ] Reranker API key 缺失时跳过重排（RRF top 5 直接输出）
-- [ ] 全部组件 disabled 时返回 `[]`
-- [ ] 结果按最终得分降序排列
-
-**Files likely touched:**
-- `pyproject.toml`（+ `rank-bm25` 依赖）
-- `ecoagent/rag/retriever.py`（新建）
-- `ecoagent/rag/__init__.py`（+ 导出）
-- `tests/test_retriever.py`（新建）
-
-**Estimated scope:** Medium (2 files + 1 test)
-
----
-
-### Checkpoint: After Tasks 2.1–2.3
-- [ ] `uv run pytest tests/test_graph_store.py -x -v` 通过
-- [ ] `uv run pytest tests/test_extractor.py -x -v` 通过
-- [ ] `uv run pytest tests/test_retriever.py -x -v` 通过
-- [ ] `uv run ruff check .` 0 errors
-
----
-
-### Phase 2: Integration
-
-#### Task 2.4: KBRAG 升级 + 图谱集成
-
-**Description:** 将 GraphStore、EntityExtractor、Retriever 集成到 KBRAG 管线。
-
-**Acceptance criteria:**
-- [ ] `KBRAG.__init__` 接收可选 `graph_store`、`extractor`、`retriever` 参数
-- [ ] `from_config()` 根据 `neo4j_uri` 配置自动创建/跳过组件
-- [ ] `ingest_document` 在向量存储后提取实体并写入 Neo4j
-- [ ] `retrieve(query, top_k=5)` 返回格式包含：文本段 + 实体关联
-- [ ] Neo4j 不可用时 retrieve 回退为纯向量检索（不崩溃）
-- [ ] 返回结果包含来源标注（向量 vs BM25 vs 图谱）
-- [ ] 现有 Plan-01 测试全部通过（向后兼容）
-
-**Integration details:**
-
-KBRAG 升级后 `retrieve()` 返回格式示例：
 ```
-检索到 3 条相关结果：
+WorkerRegistry (单例, 在 agents/__init__.py)
+  ├── register("product", ProductAgent)
+  ├── register("order", OrderAgent)
+  └── register("policy", PolicyAgent)
 
-[1] return_policy.md — 向量检索 (0.92)
-    自签收之日起7天内可申请无理由退货
+Supervisor Graph (动态构建)
+  ├── routing node (LLM 路由)
+  │     → 从 registry 读取可用 Worker 列表
+  │     → 分发到 product / order / policy / mixed / general
+  ├── execute_<name> nodes (动态生成, 每个 worker 一个)
+  │     → 函数式子图: 独立 ReAct 循环, 独立 LLM + tools
+  └── synthesize node (汇总回复)
+```
 
-[2] return_policy.md — 混合检索 (0.85)
-    退货商品需保持包装完好
+**为什么不是嵌套 StateGraph？** LangGraph 支持 StateGraph 嵌套，但嵌套图在 state 合并、trace 记录和错误传播方面都更复杂。使用 **函数式子图**（Worker 作为 graph 中的一个 node，内部跑自己的 LLM+tool 循环），每个 Worker 有独立的作用域和错误隔离，便于单元测试。
 
-关联实体：
-- 商品「iPhone 15」→ 归属 → 品类「手机」
-- 品类「手机」→ 适用政策 → 政策「7天无理由退货」
+**可拔插设计**：Supervisor 不硬编码任何 Worker 名称。graph 构建时扫描 `WorkerRegistry`，为每个注册的 Worker 动态创建 `execute_<name>` 节点和路由边。Worker 的 tool 列表通过 `WORKER_TOOLS` 集中映射。增删 Worker 只需注册/注销一行代码。
+
+**向后兼容**：保留 `CustomerServiceAgent` 类名，重新实现。所有现有测试的 mock 和断言保持不变。
+
+---
+
+## 边界条件分析
+
+| 边界 | 策略 | 实现方式 |
+|------|------|---------|
+| **无法路由** (闲聊/无类别) | Supervisor 直接回复，不调度 Worker | 路由 prompt 增加 `general` 类别；Supervisor 节点根据 `routing_decision` 决定是否 dispatch |
+| **多类别混合** (e.g. 查订单+查商品) | Supervisor 先分派最相关 Worker，结果不满意再分派第二个 | `plan` 字段记录剩余待处理意图；每次 dispatch 后检查 plan |
+| **Worker 无可用** (key 缺失) | graceful skip: Supervisor 记录 warning，继续其他 Worker | 同 VLMDescriber `_enabled` 模式 |
+| **对话重置** | `reset()` 清空消息 + checkpoint | LangGraph MemorySaver checkpointer |
+| **空输入/超长输入** | 输入校验在入口层 | chat() 保留现有 ValueError + 加 token 截断 |
+| **推理循环超限** | Supervisor 10轮 + Worker 5轮 独立计数 | SupervisorState.iteration 双重限制 |
+
+---
+
+## 异常处理分析
+
+| 异常场景 | 当前行为 | Plan-03 行为 |
+|---------|---------|-------------|
+| **Worker LLM 超时/失败** | 抛 RuntimeError | Worker 内 catch → 返回 `WorkerResult(error="LLM temporarily unavailable")` → Supervisor 继续 |
+| **Tool 执行异常** | 返回错误 Message | 同现有模式：ToolExecutionError 作为结构化结果返回，LLM 下次调用解释 |
+| **RAG 不可用** | graceful skip | Worker 感知不到 RAG 存在，kbtool 返回空 |
+| **State 字段缺失/损坏** | AttributeError | 字段用 `.get()` + 默认值；Validator node 前置检查 |
+| **Worker 死循环** | 硬限制 10 轮 | Worker 级 5 轮上限 + Supervisor 级 10 轮上限 |
+| **并发 Order 取消竞争** | 未保护 | Task 3.5 加乐观锁或状态校验重试 |
+| **Checkpoint 写入失败** | 未实现 | try/catch 降级到内存模式 |
+
+---
+
+## 并发与一致性
+
+### 每个 Conversation 的隔离模型
+
+```
+User A (thread_id="a_001")    User B (thread_id="a_002")
+    │                              │
+    ▼                              ▼
+SupervisorGraph.ainvoke()    SupervisorGraph.ainvoke()
+    │                              │
+    ▼                              ▼
+agent_a_instance            agent_b_instance
+    │                              │
+    ▼                              ▼
+db_session_pool ─────────── SQLite (WAL mode, single-writer)
+```
+
+- **无共享状态** — 每个 `chat()` 调用创建自己的 Agent 实例
+- **Database session** — SQLAlchemy async session per request，由 session pool 管理
+- **SQLite WAL** — 确认 `database.py` 连接字符串后附加 `?mode=wal`
+- **原子操作** — `cancel_order` 加行级一致性检查（before-after 状态 validate）
+
+### 潜在的竞争条件
+
+1. **cancel_order 竞争**: 两个请求同时取消同一 pending 订单
+   - **解法**: 读取 `order.status` → 检查 status == "pending" → 写入 `order.status = "cancelled"` 之间有空窗
+   - **SQLite fix**: 使用原子 UPDATE + WHERE status='pending'，检查 affected_rows == 1
+   - 见 Task 3.5
+
+2. **ChromaDB 并发写入**: KBRAG 文档入库
+   - ChromaDB client 是线程安全的，目前只有一个 KBRAG 实例
+
+---
+
+## 任务分解
+
+### 依赖关系
+
+```
+3.1 State+Graph ──→ 3.2 BaseWorker ──→ 3.3 Worker Agents ──┐
+                                                              ├──→ 3.4 Supervisor 集成 ──→ 3.5 Checkpoint ──→ 3.6 回归
+3.1 ─────────────────────────────────────────────────────────┘
+```
+
+---
+
+### Task 3.1: State & Graph 基础设施
+
+**Description:** 创建 SupervisorState、SupervisorGraph 构建器、Supervisor Node。更新 `agent/__init__.py` 导出。
+
+**Acceptance criteria:**
+
+- [ ] `ecoagent/agent/state.py` — `SupervisorState`（继承/扩展现有 AgentState）
+  ```python
+  class SupervisorState(TypedDict):
+      messages: Annotated[list, add_messages]    # 完整对话历史
+      times: int                                   # 总循环计数
+      routing_decision: str | None                 # product/order/policy/mixed/general
+      plan: list[str] | None                       # [product, order] 待处理队列
+      worker_results: dict[str, Any]               # {worker_name: result}
+      current_phase: str                           # routing / executing / synthesizing / done
+  ```
+- [ ] `ecoagent/agent/graph.py` — `build_supervisor_graph(checkpointer=None)` 返回 CompiledStateGraph
+  - Nodes: `supervisor_routing`, `execute_product`, `execute_order`, `execute_policy`, `synthesize`
+  - Edges: supervisor_routing → (execute_* | synthesize) → should_continue → supervisor_routing | END
+- [ ] Supervisor Node: 调用 LLM 路由，解析意图，填充 `plan` 字段
+- [ ] Supervisor Node 无法识别意图时 `routing_decision = "general"`，直接合成回复
+- [ ] `supervisor_routing` 检测 worker 不可用时（config 缺失）跳过对应的 worker
+- [ ] `agent/__init__.py` 更新导出：`CustomerServiceAgent`, `SupervisorState`, `build_supervisor_graph`
+- [ ] `CustomerServiceAgent.chat()` 保持签名不变，内部使用 Supervisor 图
+- [ ] 现有全部 `test_agent.py` 测试通过（向后兼容）
+
+**Verification:**
+```bash
+uv run pytest tests/test_agent.py -x -v
 ```
 
 **Files likely touched:**
-- `ecoagent/rag/kb_rag.py`（修改）
-- `ecoagent/rag/__init__.py`（更新导出）
-- `tests/test_kb_rag.py`（新增测试类）
-
-**Estimated scope:** Medium (3 files)
+- `ecoagent/agent/__init__.py` — 更新
+- `ecoagent/agent/state.py` — 新建
+- `ecoagent/agent/graph.py` — 新建
+- `ecoagent/agent/supervisor.py` — 新建
+- `ecoagent/agent/agents/__init__.py` — 新建（空）
 
 ---
 
-### Phase 3: Verification
+### Task 3.2: BaseWorkerAgent & Worker Registry
 
-#### Task 2.5: 全量回归 + Spec 更新
-
-**Description:** 全量测试回归，更新 spec checkbox，代码格式化。
+**Description:** 定义 Worker 接口，Worker 运行在独立的作用域中，有独立的 LLM 调用和工具循环。
 
 **Acceptance criteria:**
+
+- [ ] `ecoagent/agent/agents/base.py` — BaseWorkerAgent
+  ```python
+  @dataclass
+  class WorkerContext:
+      config: Config
+      db_session: AsyncSession
+      llm_client: LLMClient
+      tool_registry: ToolRegistry | None = None
+
+  @dataclass  
+  class WorkerResult:
+      response: str
+      messages: list[BaseMessage]
+      error: str | None = None
+      trace_steps: list[TraceStep] | None = None
+
+  class BaseWorkerAgent(ABC):
+      """Worker 基类: domain-specific ReAct loop"""
+      name: str  # product / order / policy
+      # system_prompt 由 PromptManager 从 ecoagent/infra/prompts/{name}.md 加载
+      available_tools: list[str]
+      
+      async def process(self, user_input: str, 
+                        context: WorkerContext,
+                        chat_history: list[BaseMessage] | None = None) -> WorkerResult
+  ```
+- [ ] Worker 内部 ReAct 循环：`call_llm → execute_tools → should_continue`（5轮上限）
+- [ ] Worker 复用现有 `_TOOL_FUNCTIONS` 字典
+- [ ] Worker tool 执行使用 ToolRegistry（含 timeout: 10s per tool）
+- [ ] `Worker.process()` 捕获所有异常，返回 `WorkerResult(error=...)` 而非抛出
+- [ ] Worker LLM API key 缺失时返回 `WorkerResult(error="LLM not configured")`
+- [ ] 单元测试：WorkerResult 结构验证、异常降级验证、5 轮上限验证
+
+**Verification:**
+```bash
+uv run pytest tests/test_agents_base.py -x -v
+```
+
+**Files likely touched:**
+- `ecoagent/agent/agents/__init__.py` — 更新
+- `ecoagent/agent/agents/base.py` — 新建
+- `tests/test_agents_base.py` — 新建
+
+---
+
+### Task 3.3: Worker Agents — Product、Order、Policy
+
+**Description:** 三个领域 Worker 实现，各自限定 tool 范围 + 独立 prompt。
+
+**Acceptance criteria:**
+
+- [ ] `ecoagent/agent/agents/product.py` — ProductAgent
+  - tools: `search_products`, `get_product_detail`, `get_user_membership`, `kb_search`
+  - prompt: 从 `ecoagent/infra/prompts/product.md` 加载（已有）
+
+- [ ] `ecoagent/agent/agents/order.py` — OrderAgent
+  - tools: `get_order_status`, `get_user_orders`, `cancel_order`, `logistics_track`, `kb_search`
+  - prompt: 从 `ecoagent/infra/prompts/order.md` 加载（已有）
+
+- [ ] `ecoagent/agent/agents/policy.py` — PolicyAgent
+  - tools: `kb_search` only（政策知识全部来自 RAG）
+  - prompt: 从 `ecoagent/infra/prompts/policy.md` 加载（已有）
+
+- [ ] Worker 的 tool 列表通过 `WORKER_TOOLS` 集中映射（`agents/__init__.py`），Worker 类只声明 `name`，基类构造时自动加载对应工具子集
+- [ ] 每个 Worker 使用独立的 LLM `chat_with_tools` 调用（没有跨 Worker 消息污染）
+- [ ] 每个 Worker 的 `process()` 返回的 `WorkerResult.messages` 只包含该 Worker 内部消息
+- [ ] 单元测试：每个 Worker 独立执行特定 tool、Worker 间隔离验证
+
+**Verification:**
+```bash
+uv run pytest tests/test_agents_product.py -x -v
+uv run pytest tests/test_agents_order.py -x -v
+uv run pytest tests/test_agents_policy.py -x -v
+```
+
+**Files likely touched:**
+- `ecoagent/agent/agents/product.py` — 新建
+- `ecoagent/agent/agents/order.py` — 新建
+- `ecoagent/agent/agents/policy.py` — 新建
+- `ecoagent/agent/agents/__init__.py` — 更新
+- `ecoagent/infra/prompts/product.md` — 可能微调
+- `tests/test_agents_product.py` — 新建
+- `tests/test_agents_order.py` — 新建
+- `tests/test_agents_policy.py` — 新建
+
+---
+
+### Task 3.4: Supervisor 集成 — 路由、Dispatch、合成与异常
+
+**Description:** 将 Supervisor Node、Workers 连接成完整图，处理路由、dispatch、结果合成和所有异常路径。
+
+**Acceptance criteria:**
+
+- [ ] `supervisor_routing` node:
+  - 调用 LLM 分析用户意图，输出 `routing_decision`（product/order/policy/mixed/general）
+  - mixed 时填充 `plan` 队列（e.g. `["order", "product"]`）
+  - `routing_decision="general"` 时直接跳转到 synthesize（不 dispatch Worker）
+  - 记录 `current_phase = "routing"`
+
+- [ ] `execute_<worker>` nodes:
+  - 创建 `WorkerContext`（隔离的 llm_client 实例）
+  - 调用 `Worker.process()`，结果存入 `worker_results[worker_name]`
+  - Worker 返回 error 时：记录到 `worker_results[worker_name].error`，不抛异常
+  - 更新 `current_phase = "executing"`
+  - Worker 返回后检查 `plan` 队列，如有剩余意图，`routing_decision` 继续
+
+- [ ] `should_continue` 条件路由：
+  - 迭代超 10 轮 → END
+  - `plan` 队列非空 → supervisor_routing（继续下一个意图）
+  - Worker 刚执行完且无待处理 → synthesize
+  - synthesize 完成 → END
+
+- [ ] `synthesize` node:
+  - 从 `worker_results` 读取各 Worker 回复
+  - 调用 LLM 生成统一的最终回复
+  - 更新 `current_phase = "done"`
+
+- [ ] 所有异常路径：
+  - 所有 Worker 都 error → Supervisor 回复 "系统暂时无法处理，请稍后重试"
+  - 部分 Worker error → indicate in response ("订单信息获取失败，以下是商品信息：...")
+  - LLM 路由失败 → `routing_decision = "general"`，不调度 Worker
+
+- [ ] Trace 集成：
+  - 每个 Node 记录 TraceStep（node_type: router / worker / synthesizer）
+  - Worker 内部 tool_calls 记录到 TraceStep.tool_calls
+  - Supervisor 的 TraceCollector 收集所有步骤
+
+- [ ] 向后兼容：CustomerServiceAgent.chat() 走 Supervisor 图
+- [ ] 向后兼容：现有 `test_agent.py` 全部测试通过
+
+**Verification:**
+```bash
+uv run pytest tests/test_agent.py -x -v
+```
+
+**Files likely touched:**
+- `ecoagent/agent/supervisor.py` — 更新
+- `ecoagent/agent/__init__.py` — 更新
+- `ecoagent/agent/graph.py` — 更新
+- `tests/test_agent.py` — 新增测试类
+
+---
+
+### Task 3.5: Checkpoint + DB 一致性 + 并发保护
+
+**Description:** 集成 LangGraph MemorySaver、修复 cancel_order 竞争条件、确认 SQLite WAL 模式。
+
+**Acceptance criteria:**
+
+- [ ] Checkpoint：
+  - `build_supervisor_graph(checkpointer=MemorySaver())` 支持
+  - SupervisorGraph 按 `thread_id` 恢复对话
+  - `CustomerServiceAgent.__init__` 接受可选的 `thread_id` 参数
+  - Checkpoint 写入失败时降级为内存模式（不崩溃）
+  - `reset_conversation()` 清除 checkpoint
+
+- [ ] DB 一致性：
+  - SQLite 连接字符串更新为 `sqlite+aiosqlite:///data/ecoagent.db?mode=wal`
+  - `cancel_order` 使用原子 UPDATE：
+    ```sql
+    UPDATE orders SET status='cancelled' WHERE order_no=? AND status='pending'
+    ```
+    然后检查 affected_rows == 1，非 1 时返回 "订单状态已变更，无法取消"
+  - 所有写操作使用 `session.flush()` + 外层 `session.commit()`（已有模式）
+
+- [ ] Order 取消竞争测试：模拟两个并发取消请求，仅第一个成功
+
+**Verification:**
+```bash
+uv run pytest tests/test_checkpoint.py -x -v
+uv run pytest tests/test_tools_order.py -x -v  # order 取消竞争测试
+```
+
+**Files likely touched:**
+- `ecoagent/agent/checkpoint.py` — 新建
+- `ecoagent/agent/graph.py` — 更新
+- `ecoagent/agent/__init__.py` — 更新
+- `ecoagent/tools/__init__.py` — `cancel_order` 原子更新
+- `ecoagent/data/database.py` — SQLite WAL 模式
+- `tests/test_checkpoint.py` — 新建
+- `tests/test_tools_order.py` — 新增竞争测试
+
+---
+
+### Task 3.6: 全量回归 + Spec/Todo 更新
+
+**Description:** 全量测试，更新 spec checkbox，完成 Plan-03。
+
+**Acceptance criteria:**
+
 - [ ] `uv run pytest tests/ -x -v` 全部通过
 - [ ] `uv run ruff check .` 0 errors
-- [ ] `uv run ruff format .` 通过
-- [ ] `docs/specs/spec-00-master.md` 更新 Plan-02 模块为 ✅
-- [ ] `tasks/todo.md` 标记 Plan-02 完成
-- [ ] `tasks/plan.md` 更新状态
+- [ ] `uv run ruff format . --check` 通过
+- [ ] `docs/specs/spec-00-master.md` 更新：
+  - Supervisor 升级 ✅
+  - Worker Agents ✅
+  - Agent Checkpoint ✅
+  - Trace 集成标注
+- [ ] `tasks/todo.md` 标记 Plan-03 全部完成
+
+**Verification:**
+```bash
+uv run pytest tests/ -x -v
+uv run ruff check .
+uv run ruff format .
+```
 
 **Files likely touched:**
 - `docs/specs/spec-00-master.md`
 - `tasks/todo.md`
-- `tasks/plan.md`
-
-**Estimated scope:** Small
 
 ---
 
-## Dependency Graph
+## 向后兼容矩阵
 
-```
-Task 2.1 (GraphStore) ──→ Task 2.2 (EntityExtractor) ──┐
-                                                          ├──→ Task 2.4 (KBRAG 升级) ──→ Task 2.5 (回归)
-Task 2.3 (Retriever) ──────────────────────────────────────┘
-```
-
-- Task 2.2 需要 2.1（EntityExtractor 的结果存入 GraphStore）
-- Task 2.4 需要 2.2 + 2.3（KBRAG 集成提取和混合检索）
-- Task 2.1 和 2.3 可以并行开发（前者是 Neo4j 基础设施，后者是 BM25/检索）
-
----
-
-## Risks and Mitigations
-
-| Risk | Impact | Mitigation |
-|------|--------|------------|
-| Neo4j Docker 环境不可用 | 高 — 无法运行集成测试 | GraphStore 全部 graceful skip，测试用 unittest.mock |
-| LLM 实体提取质量不稳定 | 中 — 实体噪声影响检索 | 固定 prompt + JSON schema + 仅提取明确命中的实体 |
-| jieba 分词精度 | 低 — 电商专名（iPhone 15 / 7天无理由退货）可能被错误切分 | 向量搜索兜底；自定 jieba 用户词典可后续优化 |
-| rank-bm25 依赖冲突 | 低 | 纯 Python 库，无 C 扩展 |
-| siliconflow rerank API 不稳定 | 低 — 不影响核心流程 | Reranker 异常时不阻塞，回退到 RRF 结果 |
-
-## Open Questions
-
-无（架构决策已明确）
+| 接口 | 当前使用方 | 变更 | 兼容策略 |
+|------|-----------|------|---------|
+| `CustomerServiceAgent(config, session)` | test_agent.py, kb_search.py | 内部使用 Supervisor 图 | 签名不变，内部重构 |
+| `CustomerServiceAgent.chat(input) → str` | test_agent.py, tools | 同签名 | 完全兼容 |
+| `CustomerServiceAgent.get_conversation_history()` | test_agent.py | 同签名 | 完全兼容 |
+| `CustomerServiceAgent.reset_conversation()` | test_agent.py | 同签名 | 完全兼容 |
+| `TOOL_DEFINITIONS` | agent/__init__.py, tools/ | 不变 | 不变 |
+| `_TOOL_FUNCTIONS` | agent/__init__.py | Worker 内部复用 | 不变 |
+| `trace.py` TraceStep 格式 | infra/trace.py | 不变 | 不变 |
+| `Config` | config.py | 不变（必要时加新字段） | 不变 |
 
 ---
 
-## Verification Plan
+## 验证策略
 
-1. **每 Task 独立验证：** `pytest tests/test_<module>.py -x -v`
-2. **Phase 2 checkpoint：** `pytest tests/test_kb_rag.py -x -v`
-3. **全量回归：** `pytest tests/ -x -v && ruff check .`
+1. **每 Task 独立验证**：对应测试文件通过
+2. **Task 3.4 checkpoint**：`test_agent.py` 全部通过（含新增 Supervisor 测试）
+3. **Task 3.5 checkpoint**：并发测试 + order 竞争测试通过
+4. **全量回归**：`pytest tests/ -x -v && ruff check . && ruff format . --check`
+
+---
+
+## 风险与缓解
+
+| 风险 | 影响 | 缓解 |
+|------|------|------|
+| Supervisor LLM 路由不准 | 中 — 分错 Worker，需 Worker 纠正 | `plan` 兜底 + 支持 re-route；routing prompt 精调 |
+| Worker 间上下文丢失 | 中 — 用户上下文不连贯 | Supervisor 保留全部 messages，Worker 输入包含裁剪后的 history |
+| SQLite 写入竞争 | 低 — 仅 cancel_order 有状态变更 | 原子 UPDATE + affected_rows 检查 |
+| MemorySaver SQLite 与业务 DB 同文件 | 低 — checkpoint 写入影响性能 | 默认使用独立 `.checkpoints/` 目录 |
+| 测试规模膨胀 | 中 — 新增 4 个测试文件 | Worker 测试 mock LLM + mock DB |

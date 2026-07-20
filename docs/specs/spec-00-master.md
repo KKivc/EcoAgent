@@ -1,7 +1,7 @@
 # EcoAgent Master Spec
 
 > 整合版。涵盖全部 9 份 sub-spec (S00-S08)，标记已有代码实现状态。
-> 最后更新: 2026-07-17
+> 最后更新: 2026-07-20
 
 ---
 
@@ -93,19 +93,17 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 | **Chunker** | ecoagent/rag/chunker.py | 标题结构感知的 Chunker（heading_path + VLM 描述注入） |
 | **EmbeddingService** | ecoagent/rag/embedding.py | OpenAI 兼容的文本嵌入服务 |
 | **VectorStore** | ecoagent/rag/vector_store.py | ChromaDB 向量存储（add/query/delete/list） |
-| **KBRAG 管线** | ecoagent/rag/kb_rag.py | 端到端 RAG：converter → chunker → embedding → vector_store |
+| **KBRAG 管线** | ecoagent/rag/kb_rag.py | Plan-01 纯向量 ✅ / **Plan-02 图谱增强 ✅** |
 | **VLMDescriber** | ecoagent/rag/vlm_describer.py | Qwen-VL 图片描述（API key 缺失时 graceful skip） |
-| **全部测试** | tests/*.py | 27 个测试文件 |
+| **GraphStore** | ecoagent/rag/graph_store.py | Neo4j 实体关系存储（Plan-02 ✅） |
+| **EntityExtractor** | ecoagent/rag/extractor.py | LLM 实体/关系提取，5 实体 × 4 关系固定 schema（Plan-02 ✅） |
+| **Retriever** | ecoagent/rag/retriever.py | BM25(jieba) + 向量 + RRF + Reranker 混合检索（Plan-02 ✅） |
+| **全部测试** | tests/*.py | 28 个测试文件 |
 
 ### ⬜ 未实现模块（按优先级）
 
 | 模块 | 文件/说明 | 前置 |
 |---|---|---|
-| **Parser 重构** | converter.py (MarkItDown) + _table_utils.py | ✅ Task 1.2-1.3 完成，三套旧 Parser 已删除 |
-| **GraphStore** | ecoagent/rag/graph_store.py + docker-compose.yml | Neo4j 依赖 (Plan-02) |
-| **EntityExtractor** | ecoagent/rag/extractor.py | LLMClient + Chunker (Plan-02) |
-| **Retriever** | ecoagent/rag/retriever.py (BM25+向量+RRF+Rerank) ✅ Task 2.3 | VectorStore + Embedding (Plan-02) |
-| **KBRAG** | ecoagent/rag/kb_rag.py | 以上全部 (Plan-02) |
 | **Supervisor 升级** | ecoagent/agent/state.py + graph.py + supervisor.py + agents/ | 当前是单 Agent |
 | **Agent Checkpoint** | LangGraph MemorySaver (SQLite) | Agent 引擎 |
 | **FastAPI 后端** | ecoagent/api/main.py + schemas.py + routes | Agent + RAG |
@@ -189,7 +187,7 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 │  │✅ router.md  │  │  ✅ MarkItDown │ ✅ Chunker            │    │
 │  │✅ product.md │  │  ✅ Embedding  │ ✅ VectorStore        │    │
 │  │✅ order.md   │  │  ✅ KBRAG      │ ✅ Retriever          │    │
-│  │✅ policy.md  │  │  ⬜ GraphStore                         │    │
+│  │✅ policy.md  │  │  ✅ GraphStore                         │    │
 │  │✅ eval.md    │  └──────────────────────────────────────┘    │
 │  └──────────────┘                                              │
 │                                                                  │
@@ -198,7 +196,7 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 ┌──────────────────▼──────────────────────────────────────────────┐
 │  Data Layer                                                      │
 │  ┌──────────────┐  ┌──────────────────────┐  ┌──────────────┐  │
-│  │ SQLite ✅    │  │ ChromaDB ✅          │  │ Neo4j ⬜     │  │
+│  │ SQLite ✅    │  │ ChromaDB ✅          │  │ Neo4j ✅     │  │
 │  │ products     │  │ user_profiles        │  │ Products     │  │
 │  │ orders       │  │ user_facts           │  │ Categories   │  │
 │  │ users        │  │ kb_documents         │  │ Policies     │  │
@@ -333,7 +331,7 @@ class BaseTool(ABC):
 ```
 E:\EcoAgent\
 ├── pyproject.toml
-├── docker-compose.yml          # ⬜ Neo4j + Redis
+├── docker-compose.yml          # ✅ Neo4j + Redis（Plan-02）
 ├── README.md                    # ⬜
 ├── .gitignore
 ├── .env.example
@@ -382,13 +380,13 @@ E:\EcoAgent\
 │   │   │   ├── base.py          # ✅ BaseParser / ParseResult
 │   │   │   ├── converter.py     # ✅ MarkItDown 统一转换器
 │   │   │   └── _table_utils.py  # ✅ 表格提取工具（复用）
-│   │   ├── chunker.py           # ⬜
-│   │   ├── embedding.py         # ⬜
-│   │   ├── vector_store.py      # ⬜
-│   │   ├── graph_store.py       # ⬜ Neo4j
-│   │   ├── extractor.py         # ⬜ 实体提取
-│   │   ├── retriever.py         # ✅ 混合检索 (Task 2.3)
-│   │   └── kb_rag.py            # ⬜ 管线
+│   │   ├── chunker.py           # ✅ Plan-01
+│   │   ├── embedding.py         # ✅ Plan-01
+│   │   ├── vector_store.py      # ✅ Plan-01
+│   │   ├── graph_store.py       # ✅ Neo4j（Plan-02）
+│   │   ├── extractor.py         # ✅ 实体提取（Plan-02）
+│   │   ├── retriever.py         # ✅ BM25+向量+RRF+Rerank（Plan-02）
+│   │   └── kb_rag.py            # ✅ Plan-01/Plan-02 管线
 │   │
 │   ├── infra/                   # ✅ 全部完成
 │   │   ├── __init__.py

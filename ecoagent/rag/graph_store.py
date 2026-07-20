@@ -124,13 +124,23 @@ class GraphStore:
             logger.warning("Invalid relation type: %s; ignored.", relation_type)
             return False
 
+        # Defense in depth: ensure no backtick (Cypher injection vector)
+        if "`" in relation_type or ";" in relation_type:
+            logger.warning("Suspicious characters in relation_type %r; ignored.", relation_type)
+            return False
+
         props = dict(properties or {})
 
+        # Note: Neo4j does not support parameterized relationship types,
+        # so we use f-string after validation against VALID_RELATION_TYPES.
+        # This is safe because VALID_RELATION_TYPES is a frozen set of
+        # hard-coded enum values.
         driver.execute_query(
             (
                 "MATCH (s:Entity {type: $subj_type, name: $subj_name}) "
                 "MATCH (o:Entity {type: $obj_type, name: $obj_name}) "
-                "MERGE (s)-[r:`%s`]->(o) " % relation_type + "SET r += $props"
+                f"MERGE (s)-[r:{relation_type}]->(o) "
+                "SET r += $props"
             ),
             subj_type=subject_type,
             subj_name=subject_name,

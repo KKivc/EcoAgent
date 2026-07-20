@@ -67,13 +67,13 @@ def build_supervisor_graph(
     """
     builder = StateGraph(SupervisorState)
 
-    # ── 节点 ──
+    # ── 节点，每一个步骤 ──
     builder.add_node("supervisor_routing", supervisor_routing_node(llm_client))
     builder.add_node("synthesize", _synthesize)
 
     builder.set_entry_point("supervisor_routing")
 
-    # ── supervisor_routing → 条件边 ──
+    # ── supervisor_routing → 条件边 步骤间的连接线 ──
     # Task 3.2+: 将添加 execute_<name> 分支
     builder.add_conditional_edges(
         "supervisor_routing",

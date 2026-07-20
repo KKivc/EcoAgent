@@ -454,11 +454,14 @@ class TestIngestWithGraph:
         assert gs.upsert_entity.call_count == 2
         assert gs.upsert_relation.call_count == 1
 
-    def test_ingest_calls_retriever_add_chunks(self, kb_with_graph):
-        """ingest_document 调用 retriever.add_chunks"""
+    def test_ingest_does_not_feed_chunks_to_retriever(self, kb_with_graph):
+        """ingest_document 不再 feed chunks，仅失效 BM25 缓存"""
         kb, gs, rt, ex = kb_with_graph
         kb.ingest_document("tests/fixtures/sample.md")
-        rt.add_chunks.assert_called_once()
+        rt.add_chunks.assert_not_called()
+        # BM25 索引和数据全清空，下次查询从 VectorStore 完整重建
+        assert rt._bm25 is None
+        assert rt._bm25_chunks == []
 
     def test_ingest_return_includes_entity_relation_counts(self, kb_with_graph):
         """返回 dict 包含 entity_count 和 relation_count"""
@@ -509,10 +512,10 @@ class TestIngestWithGraph:
 
 
 class TestRetrieveWithHybrid:
-    """retrieve(query, top_k) 使用 hybrid 检索并展示实体关联"""
+    """retrieve(query, top_k, mode) 测试 hybrid 和纯向量两种模式"""
 
     def test_retrieve_uses_hybrid_when_retriever_available(self):
-        """retriever 存在时调用 retriever.hybrid"""
+        """retriever 存在时默认调用 retriever.hybrid"""
         store = _make_vector_store(enabled=True)
         retriever = MagicMock()
         retriever.hybrid.return_value = [
@@ -534,6 +537,48 @@ class TestRetrieveWithHybrid:
         retriever.hybrid.assert_called_once()
         assert isinstance(result, str)
         assert "检索到" in result
+
+    def test_retrieve_vector_mode_skips_hybrid(self):
+        """mode='vector' 时跳过 retriever.hybrid，直接调 vector_store.query"""
+        store = _make_vector_store(enabled=True)
+        retriever = MagicMock()
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+            retriever=retriever,
+        )
+        kb.ingest_document("tests/fixtures/sample.md")
+        result = kb.retrieve("会员权益", mode="vector")
+        retriever.hybrid.assert_not_called()
+        assert isinstance(result, str)
+        assert "检索到" in result
+        assert "向量检索" in result
+
+    def test_retrieve_vector_mode_without_retriever(self):
+        """mode='vector' 且无 retriever 时正常工作"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        kb.ingest_document("tests/fixtures/sample.md")
+        result = kb.retrieve("会员权益", mode="vector")
+        assert isinstance(result, str)
+        assert "检索到" in result
+        assert "向量检索" in result
+
+    def test_retrieve_invalid_mode_raises(self):
+        """非法 mode 抛出 ValueError"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        with pytest.raises(ValueError, match="Unknown mode"):
+            kb.retrieve("test", mode="bm25")
 
     def test_retrieve_falls_back_to_vector_store(self):
         """无 retriever 时使用 vector_store.query"""
@@ -615,6 +660,66 @@ class TestRetrieveWithHybrid:
         result = kb.retrieve("不存在的查询")
         assert isinstance(result, str)
         assert "未检索到相关结果" in result
+
+
+# ── retrieve_raw: 测评用纯数据接口 ──────────────────
+
+
+class TestRetrieveRaw:
+    """retrieve_raw() 返回结构化 list[dict]，无格式化、无实体关系"""
+
+    def test_retrieve_raw_returns_list_of_dicts(self):
+        """默认 hybrid 模式返回 list[dict]"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        kb.ingest_document("tests/fixtures/sample.md")
+        results = kb.retrieve_raw("会员权益")
+        assert isinstance(results, list)
+        if results:
+            assert "content" in results[0]
+            assert "score" in results[0]
+            assert "source" in results[0]
+
+    def test_retrieve_raw_vector_mode(self):
+        """mode='vector' 返回纯向量检索结果"""
+        store = _make_vector_store(enabled=True)
+        retriever = MagicMock()
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+            retriever=retriever,
+        )
+        kb.ingest_document("tests/fixtures/sample.md")
+        results = kb.retrieve_raw("会员权益", mode="vector")
+        retriever.hybrid.assert_not_called()
+        assert isinstance(results, list)
+
+    def test_retrieve_raw_empty_results(self):
+        """无数据时返回空列表"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        results = kb.retrieve_raw("不存在的查询")
+        assert results == []
+
+    def test_retrieve_raw_invalid_mode(self):
+        """非法 mode 抛出 ValueError"""
+        store = _make_vector_store(enabled=True)
+        kb = KBRAG(
+            converter=DocumentConverter(),
+            chunker=Chunker(),
+            vector_store=store,
+        )
+        with pytest.raises(ValueError, match="Unknown mode"):
+            kb.retrieve_raw("test", mode="bm25")
 
 
 # ── Slice 4: Graceful degradation + backward compat ─────

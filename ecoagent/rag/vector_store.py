@@ -10,6 +10,7 @@ EmbeddingService disabled 时 add/query 返回 0/[]，不报错。
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -79,7 +80,14 @@ class VectorStore:
             return 0
 
         ids = [f"{c.source}::{c.chunk_index}" for c in chunks]
-        metadatas = [{"source": c.source, "chunk_index": c.chunk_index} for c in chunks]
+        metadatas = [
+            {
+                "source": c.source,
+                "chunk_index": c.chunk_index,
+                "heading_path": json.dumps(c.heading_path, ensure_ascii=False),
+            }
+            for c in chunks
+        ]
 
         collection = self._get_collection()
         # 入库
@@ -162,11 +170,10 @@ class VectorStore:
         return sorted(sources)
 
     def get_all_chunks(self) -> list[Chunk]:
-        """获取所有已存储的文档块，用于构建 BM25 索引。
+        """从 ChromaDB 获取所有已存储的文档块，用于构建 BM25 索引。
 
         Returns:
-            所有 Chunk 的列表。Chunk 的 heading_path 无法从 ChromaDB 恢复，
-            默认为空列表。
+            所有 Chunk 的列表。heading_path 从 metadata 中恢复。
         """
         collection = self._get_collection()
         data = collection.get(include=["documents", "metadatas"])
@@ -176,11 +183,13 @@ class VectorStore:
         chunks: list[Chunk] = []
         for i, doc in enumerate(data["documents"]):
             meta = data["metadatas"][i] if data.get("metadatas") else {}
+            heading_path = json.loads(meta.get("heading_path", "[]"))
             chunks.append(
                 Chunk(
                     content=doc,
                     source=meta.get("source", ""),
                     chunk_index=meta.get("chunk_index", 0),
+                    heading_path=heading_path,
                 )
             )
         return chunks

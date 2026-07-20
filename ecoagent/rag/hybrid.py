@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Any
 
 from ecoagent.rag.chunker import Chunk
@@ -47,6 +48,9 @@ class Retriever:
         self._reranker_base_url = reranker_base_url
         self._reranker_model = reranker_model
 
+        # 并发控制
+        self._lock = threading.RLock()
+
         # BM25 状态
         self._bm25_chunks: list[Chunk] = []  # 所有已添加的 chunk，用于重建 BM25
         self._bm25: Any = None  # BM25Okapi 实例，lazy init
@@ -80,12 +84,18 @@ class Retriever:
 
         将 chunks 追加到内部列表。已有 BM25 索引被标记为脏（下次查询重建）。
 
+        Thread-safe: 使用 ``_lock`` 保护 ``_bm25_chunks`` 和 ``_bm25``
+        的读写一致性。
+
         Args:
             chunks: 待添加的 Chunk 列表。
         """
-        self._bm25_chunks.extend(chunks)
-        self._bm25 = None  # 标记索引失效
-        logger.debug("Retriever: added %d chunks (total: %d)", len(chunks), len(self._bm25_chunks))
+        with self._lock:
+            self._bm25_chunks.extend(chunks)
+            self._bm25 = None  # 标记索引失效
+            logger.debug(
+                "Retriever: added %d chunks (total: %d)", len(chunks), len(self._bm25_chunks)
+            )
 
     def hybrid(self, query: str, top_k: int = 5) -> list[dict]:
         """混合检索：向量 + BM25 → RRF → (可选) Reranker。
@@ -145,31 +155,36 @@ class Retriever:
 
     def _ensure_bm25_index(self) -> None:
         """Lazy-build BM25 索引。如果已存在则跳过。
+        调用查询后才从chroma拉取构建bm25索引。
 
         当 ``_bm25_chunks`` 为空但 vector_store 有数据时，自动从
         vector_store 同步所有文档来构建 BM25 索引。保证 BM25 和向量库
         使用同一份数据源，无需调用者手动同步。
+
+        Thread-safe: 使用 ``_lock`` 保护 BM25 索引的构建过程，防止
+        并发查询导致重复构建或数据竞争。
         """
-        if self._bm25 is not None:
-            return
-        if not self._bm25_chunks:
-            self._auto_sync_from_vector_store()
-            if not self._bm25_chunks:
-                self._bm25 = None
+        with self._lock:
+            if self._bm25 is not None:
                 return
+            if not self._bm25_chunks:  # 如果内存空了没有chunk
+                self._auto_sync_from_vector_store()  # 从 chromaDB 同步所有chunk
+                if not self._bm25_chunks:
+                    self._bm25 = None
+                    return
 
-        import jieba
-        from rank_bm25 import BM25Plus
+            import jieba
+            from rank_bm25 import BM25Plus
 
-        tokenized_corpus: list[list[str]] = []
-        for chunk in self._bm25_chunks:
-            tokens = list(jieba.cut(chunk.content))
-            tokenized_corpus.append(tokens)
+            tokenized_corpus: list[list[str]] = []
+            for chunk in self._bm25_chunks:
+                tokens = list(jieba.cut(chunk.content))
+                tokenized_corpus.append(tokens)
 
-        self._bm25_corpus = [" ".join(t) for t in tokenized_corpus]
-        # BM25Plus has a delta floor that prevents zero scores on small corpuses
-        self._bm25 = BM25Plus(tokenized_corpus)
-        logger.debug("BM25 index built: %d docs", len(self._bm25_chunks))
+            self._bm25_corpus = [" ".join(t) for t in tokenized_corpus]
+            # BM25Plus has a delta floor that prevents zero scores on small corpuses
+            self._bm25 = BM25Plus(tokenized_corpus)
+            logger.debug("BM25 index built: %d docs", len(self._bm25_chunks))
 
     def _auto_sync_from_vector_store(self) -> None:
         """从 vector_store 自动拉取所有文档来构建 BM25 索引。
@@ -247,10 +262,18 @@ class Retriever:
         return results
 
     def _has_vector_capacity(self) -> bool:
-        """检查向量检索是否可用。"""
+        """检查向量检索是否可用。
+
+        检查以下条件：
+        - ``vector_store`` 有 ``query`` 方法
+        - ``embedding_service`` 有 ``_enabled`` 属性且为 True
+        - 退化为 protected access 以保证兼容
+        """
         if not hasattr(self.vector_store, "query"):
             return False
-        if hasattr(self.embedding_service, "_enabled") and not self.embedding_service._enabled:
+        # 检查 embedding_service._enabled（属性名保护）
+        enabled = getattr(self.embedding_service, "_enabled", None)
+        if enabled is False:  # 显式 disabled
             return False
         return True
 
@@ -348,11 +371,17 @@ class Retriever:
         reranked: list[dict] = []
         for item in raw_items:
             idx = item.get("index", 0)
-            if idx < len(results):
+            if 0 <= idx < len(results):
                 result = dict(results[idx])
                 result["score"] = item.get("relevance_score", 0.0)
                 result["_retriever_tag"] = "reranked"
                 reranked.append(result)
+            else:
+                logger.warning(
+                    "Reranker returned out-of-bounds index %d (max %d); skipped",
+                    idx,
+                    len(results) - 1,
+                )
 
         # 按 relevance_score 降序
         reranked.sort(key=lambda r: r["score"], reverse=True)

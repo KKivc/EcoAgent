@@ -11,6 +11,7 @@ with optional graph store, entity extraction, and hybrid retrieval.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import Any
@@ -53,6 +54,32 @@ class KBRAG:
 
     # ── Public API ────────────────────────────────────────────
 
+    @staticmethod
+    def _run_async(coro):
+        """Safely run an async coroutine from a sync context.
+
+        Handles two cases:
+        - No event loop running → use ``asyncio.run()`` (standard).
+        - Event loop already running → submit to a separate thread
+          to avoid ``RuntimeError: asyncio.run() cannot be called
+          from a running event loop``.
+
+        This makes ``ingest_document()`` safe to call from both sync
+        code (batch scripts, CLI) and async code (API endpoints).
+        """
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            # No running loop — standard path
+            return asyncio.run(coro)
+
+        # Running loop exists — run in a new thread's loop
+        import concurrent.futures
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(asyncio.run, coro)
+            return future.result()
+
     @classmethod
     def from_config(cls) -> KBRAG:
         """从环境配置创建 KBRAG 实例（自动创建/跳过可选组件）。"""
@@ -88,13 +115,31 @@ class KBRAG:
         source = os.path.basename(file_path)
 
         # Step 1: Parse
-        parse_result = self.converter.parse(file_path)
+        try:
+            parse_result = self.converter.parse(file_path)
+        except Exception:
+            logger.warning("Document parsing failed for %s", file_path, exc_info=True)
+            return {"filename": source, "chunk_count": 0, "entity_count": 0, "relation_count": 0}
 
         # Step 2: Chunk
-        chunks = self.chunker.chunk(parse_result, source)
+        try:
+            chunks = self.chunker.chunk(parse_result, source)
+        except Exception:
+            logger.warning("Chunking failed for %s", file_path, exc_info=True)
+            return {"filename": source, "chunk_count": 0, "entity_count": 0, "relation_count": 0}
 
         # Step 3: Embed + Store
-        count = self.vector_store.add_documents(chunks)
+        try:
+            count = self.vector_store.add_documents(chunks)
+        except Exception:
+            logger.warning("Vector store insertion failed for %s", file_path, exc_info=True)
+            # Return partial result: parsed + chunked, but not stored
+            return {
+                "filename": source,
+                "chunk_count": len(chunks),
+                "entity_count": 0,
+                "relation_count": 0,
+            }
 
         # Step 4: Entity extraction + graph store
         entity_count = 0
@@ -102,12 +147,11 @@ class KBRAG:
 
         if self.extractor is not None and getattr(self.extractor, "_enabled", False):
             try:
-                import asyncio
                 import inspect
 
                 maybe_coro = self.extractor.extract(chunks)
                 if inspect.iscoroutine(maybe_coro):
-                    entities, relations = asyncio.run(maybe_coro)
+                    entities, relations = self._run_async(maybe_coro)
                 else:
                     entities, relations = maybe_coro
             except Exception:
@@ -147,12 +191,11 @@ class KBRAG:
             entity_count = len(entities)
             relation_count = len(relations)
 
-        # Step 5: Update retriever BM25 index
+        # Step 5: Invalidate retriever BM25 cache
+        # 清空缓存，确保下次查询从 VectorStore 拉取最新数据重建。
         if self.retriever is not None:
-            try:
-                self.retriever.add_chunks(chunks)
-            except Exception:
-                logger.warning("Retriever.add_chunks failed during ingest", exc_info=True)
+            self.retriever._bm25 = None
+            self.retriever._bm25_chunks = []
 
         logger.info(
             "Ingested %s: %d chunks (%d stored), %d entities, %d relations",
@@ -170,34 +213,69 @@ class KBRAG:
             "relation_count": relation_count,
         }
 
-    def retrieve(self, query: str, top_k: int = 5) -> str:
-        """检索与查询语义匹配的文档块，并展示关联实体。
+    def retrieve_raw(self, query: str, top_k: int = 5, mode: str = "hybrid") -> list[dict]:
+        """原始检索，返回结构化的结果列表（无格式化，无实体关系）。
+
+        专供测评平台使用，便于算 recall/NDCG 等指标。
+        Agent 应用请使用 :meth:`retrieve`，返回已格式化的文本。
 
         Args:
             query: 查询文本。
             top_k: 返回结果数量上限。默认 5。
+            mode: 检索模式。``"hybrid"`` (默认) BM25 + 向量 + RRF 混合检索；
+                ``"vector"`` 仅使用向量检索。
+                当 retriever 不可用时，两种模式均回退为纯向量检索。
+
+        Returns:
+            ``[{content, score, source, chunk_index, metadata}, ...]``
+        """
+        if mode not in ("hybrid", "vector"):
+            raise ValueError(f"Unknown mode: {mode!r}; expected 'hybrid' or 'vector'")
+
+        if mode == "vector":
+            return self.vector_store.query(query, top_k=top_k)
+        elif self.retriever is not None:
+            try:
+                return self.retriever.hybrid(query, top_k=top_k)
+            except Exception:
+                logger.warning("Hybrid retrieval failed, falling back to vector", exc_info=True)
+                return self.vector_store.query(query, top_k=top_k)
+        else:
+            return self.vector_store.query(query, top_k=top_k)
+
+    def retrieve(self, query: str, top_k: int = 5, mode: str = "hybrid") -> str:
+        """检索与查询语义匹配的文档块，并展示关联实体。
+
+        Agent 应用通过此方法获取可直接作为 LLM context 的文本。
+        测评平台请使用 :meth:`retrieve_raw` 获取结构化数据。
+
+        .. note::
+           检索前需先调用 :meth:`ingest_document` 入库文档。
+
+        Args:
+            query: 查询文本。
+            top_k: 返回结果数量上限。默认 5。
+            mode: 检索模式。``"hybrid"`` (默认) BM25 + 向量 + RRF 混合检索；
+                ``"vector"`` 仅使用向量检索。
+                当 retriever 不可用时，两种模式均回退为纯向量检索。
 
         Returns:
             格式化的检索结果文本，可用于 LLM 上下文。
             当 graph_store 可用时，额外展示关联实体关系。
         """
-        # Step 1: 文本检索（优先 hybrid，fallback 向量）
-        if self.retriever is not None:
-            try:
-                results = self.retriever.hybrid(query, top_k=top_k)
-                source_label = "混合检索"
-            except Exception:
-                logger.warning("Hybrid retrieval failed, falling back to vector", exc_info=True)
-                results = self.vector_store.query(query, top_k=top_k)
-                source_label = "向量检索"
-        else:
-            results = self.vector_store.query(query, top_k=top_k)
-            source_label = "向量检索"
+        results = self.retrieve_raw(query, top_k=top_k, mode=mode)
 
         if not results:
             return "未检索到相关结果。"
 
-        # Step 2: 格式化文本结果
+        # 确定检索方式标签
+        if mode == "vector" or self.retriever is None:
+            source_label = "向量检索"
+        else:
+            # 仅用于 console 标签，不影响实际检索结果
+            source_label = "混合检索"
+
+        # 格式化文本结果
         lines: list[str] = [f"检索到 {len(results)} 条相关结果：\n"]
 
         for i, r in enumerate(results, start=1):
@@ -206,14 +284,23 @@ class KBRAG:
             content = r.get("content", "").strip()
             lines.append(f"[{i}] {source} — {source_label} ({score:.4f})\n    {content}\n")
 
-        # Step 3: 查询实体关联关系
+        # 查询关联实体 — 只显示与检索内容相关的实体
         if self.graph_store is not None and getattr(self.graph_store, "_enabled", False):
             try:
-                entities = self.graph_store.query_entities()
-                if entities:
+                # Build content text from retrieved results for relevance matching
+                content_text = " ".join(r.get("content", "") for r in results)
+                all_entities = self.graph_store.query_entities()
+
+                # Only show entities whose names appear in the retrieved content
+                relevant_entities = [ent for ent in all_entities if ent["name"] in content_text]
+                # Fallback: if no name-match found, show first 5 entities as context
+                if not relevant_entities and all_entities:
+                    relevant_entities = all_entities[:5]
+
+                if relevant_entities:
                     lines.append("\n关联实体：\n")
                     seen: set[str] = set()
-                    for ent in entities[:20]:
+                    for ent in relevant_entities[:10]:
                         related = self.graph_store.query_related(
                             ent["type"],
                             ent["name"],
