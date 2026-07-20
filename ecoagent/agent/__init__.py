@@ -24,6 +24,11 @@ from ecoagent.tools import (
     search_products,
 )
 
+# ── Supervisor 架构导出 ──────────────────────────────
+
+from ecoagent.agent.state import SupervisorState  # noqa: E402, F401
+from ecoagent.agent.graph import build_supervisor_graph  # noqa: E402, F401
+
 
 # ── Agent State ──────────────────────────────────────────
 
