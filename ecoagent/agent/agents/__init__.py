@@ -32,35 +32,10 @@ Worker 名称 → 可用工具名称列表。
 Worker 类通过此映射获取 available_tools，不各自硬编码。
 """
 
-# Worker 领域类导入（放到 WORKER_TOOLS 之后，避免循环导入）
+# Worker 领域类导入（放在 WORKER_TOOLS 之后，避免循环导入）
 from ecoagent.agent.agents.order import OrderAgent  # noqa: E402, F401
 from ecoagent.agent.agents.policy import PolicyAgent  # noqa: E402, F401
 from ecoagent.agent.agents.product import ProductAgent  # noqa: E402, F401
-
-# ── 工具映射 ────────────────────────────────────────────
-
-WORKER_TOOLS: dict[str, list[str]] = {
-    "product": [
-        "search_products",
-        "get_product_detail",
-        "get_user_membership",
-        "kb_search",
-    ],
-    "order": [
-        "get_order_status",
-        "get_user_orders",
-        "cancel_order",
-        "logistics_track",
-        "kb_search",
-    ],
-    "policy": [
-        "kb_search",
-    ],
-}
-"""
-Worker 名称 → 可用工具名称列表。
-Worker 类通过此映射获取 available_tools，不各自硬编码。
-"""
 
 # ── 注册表类型 ──────────────────────────────────────────
 

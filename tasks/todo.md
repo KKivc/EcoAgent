@@ -31,12 +31,14 @@ Plan-03 目标：升级到 Supervisor-Worker 多 Agent 架构，实现领域隔�
 
 **Acceptance criteria:**
 - [x] `ecoagent/agent/state.py` — SupervisorState（扩展现有 AgentState：routing_decision, plan, worker_results, current_phase）
-- [x] `ecoagent/agent/graph.py` — build_supervisor_graph(checkpointer=None, worker_registry=None) → CompiledStateGraph（从 registry 动态创建 execute_<name> 节点）
+- [x] `ecoagent/agent/graph.py` — build_supervisor_graph(llm_client, checkpointer=None, worker_registry=None) → CompiledStateGraph
+  - 基础骨架: supervisor_routing → synthesize → END
+  - Task 3.4: 添加 execute_\<name\> 节点和 should_continue 条件边
 - [x] Supervisor 路由 Node：LLM 分析意图 → routing_decision（product/order/policy/mixed/general），无法识别时 general
 - [x] mixed 意图填充 plan 队列，逐步 dispatch
 - [x] routing_decision=general 时直接跳 synthesize（不做 dispatch）
 - [x] 检测 Worker 不可用（config 缺失）时跳过 dispatch
-- [x] `agent/__init__.py` 导出 CustomerServiceAgent 等，签名不变
+- [x] `agent/__init__.py` 导出 SupervisorState, build_supervisor_graph（CustomerServiceAgent 签名保留，Task 3.4 切换图）
 - [x] 现有 test_agent.py 全部测试通过
 
 **Verification:**
@@ -60,17 +62,17 @@ Plan-03 目标：升级到 Supervisor-Worker 多 Agent 架构，实现领域隔�
 **Description:** 定义 Worker 接口 WorkerContext/WorkerResult，Worker 有独立 ReAct 循环（5 轮上限）和工具执行。
 
 **Acceptance criteria:**
-- [ ] `BaseWorkerAgent` 抽象类：`name`, `system_prompt`, `available_tools`, `async process(input, context) → WorkerResult`
-- [ ] `WorkerContext` dataclass：config, db_session, llm_client
-- [ ] `WorkerResult` dataclass：response, messages, error, trace_steps
-- [ ] Worker 内部 ReAct 循环：call_llm → execute_tools → should_continue（5 轮上限）
-- [ ] Worker.process() 捕获所有异常，返回 WorkerResult(error=...) 而非抛出
-- [ ] Worker LLM API key 缺失时返回 WorkerResult(error="LLM not configured")
-- [ ] Worker 使用 ToolRegistry 执行工具（10s 超时）
-- [ ] Worker 不抛出异常：全部转为 error 字段
+- [x] `BaseWorkerAgent` 抽象类：`name`, `system_prompt`, `available_tools`, `async process(input, context) → WorkerResult`
+- [x] `WorkerContext` dataclass：config(dict), db_session(可选), llm_client(可选), tool_registry(可选)
+- [x] `WorkerResult` dataclass：response, messages, error, trace_steps
+- [x] Worker 内部 ReAct 循环：call_llm → execute_tools → should_continue（5 轮上限）
+- [x] Worker.process() 捕获所有异常，返回 WorkerResult(error=...) 而非抛出
+- [x] Worker LLM API key 缺失时返回 WorkerResult(error="LLM not configured")
+- [x] Worker 使用 ToolRegistry 执行工具（10s 超时）
+- [x] Worker 不抛出异常：全部转为 error 字段
 
 **Verification:**
-- [ ] `uv run pytest tests/test_agents_base.py -x -v` 通过
+- [x] `uv run pytest tests/test_agents_base.py -x -v` 通过
 
 **Dependencies:** Task 3.1
 
@@ -88,19 +90,19 @@ Plan-03 目标：升级到 Supervisor-Worker 多 Agent 架构，实现领域隔�
 **Description:** 三个领域 Worker 实现，各自限定 tool 范围 + 独立 prompt。
 
 **Acceptance criteria:**
-- [ ] ProductAgent：tools = search_products, get_product_detail, get_user_membership, kb_search；prompt 复用 prompts/product.md
-- [ ] OrderAgent：tools = get_order_status, get_user_orders, cancel_order, logistics_track, kb_search；prompt 复用 prompts/order.md
-- [ ] PolicyAgent：tools = kb_search only；prompt 复用 prompts/policy.md
-- [ ] Worker 的 tool 列表通过 `WORKER_TOOLS` 集中映射（`agents/__init__.py`），不散落在每个类中
-- [ ] Worker 使用独立 LLM chat_with_tools 调用，无跨 Worker 消息污染
-- [ ] Worker.process() 返回的 messages 只包含该 Worker 内部消息
-- [ ] 异常降级：Worker 内部 LLM 调用失败 → WorkerResult(error=...)
-- [ ] 每个 Worker 可独立测试
+- [x] ProductAgent：tools = search_products, get_product_detail, get_user_membership, kb_search；prompt 复用 prompts/product.md
+- [x] OrderAgent：tools = get_order_status, get_user_orders, cancel_order, logistics_track, kb_search；prompt 复用 prompts/order.md
+- [x] PolicyAgent：tools = kb_search only；prompt 复用 prompts/policy.md
+- [x] Worker 的 tool 列表通过 `WORKER_TOOLS` 集中映射（`agents/__init__.py`），不散落在每个类中
+- [x] Worker 使用独立 LLM chat_with_tools 调用，无跨 Worker 消息污染
+- [x] Worker.process() 返回的 messages 只包含该 Worker 内部消息
+- [x] 异常降级：Worker 内部 LLM 调用失败 → WorkerResult(error=...)
+- [x] 每个 Worker 可独立测试
 
 **Verification:**
-- [ ] `uv run pytest tests/test_agents_product.py -x -v` 通过
-- [ ] `uv run pytest tests/test_agents_order.py -x -v` 通过
-- [ ] `uv run pytest tests/test_agents_policy.py -x -v` 通过
+- [x] `uv run pytest tests/test_agents_product.py -x -v` 通过
+- [x] `uv run pytest tests/test_agents_order.py -x -v` 通过
+- [x] `uv run pytest tests/test_agents_policy.py -x -v` 通过
 
 **Dependencies:** Task 3.2
 
@@ -123,8 +125,10 @@ Plan-03 目标：升级到 Supervisor-Worker 多 Agent 架构，实现领域隔�
 
 **Acceptance criteria:**
 - [ ] routing → execute_\* → synthesize 完整流程
+- [ ] 两层路由：Level 1 规则匹配（关键词/正则）零 LLM；Level 2 LLM 路由处理模糊/混合意图
+- [ ] Session cache：同轮次连续问题复用已有 `routing_decision`，不重复调路由 LLM
+- [ ] 问候/感谢等 general 意图直接回复，不 dispatch Worker 也不调路由 LLM
 - [ ] should_continue：10 轮上限；plan 有剩余继续 routing；否则 synthesize → END
-- [ ] General 意图直接回复，不 dispatch Worker
 - [ ] 所有 Worker 不可用 → 回复 "系统暂时无法处理"
 - [ ] 部分 Worker 失败 → 回复中标注失败部分
 - [ ] LLM 路由失败 → general，不调度 Worker
@@ -142,6 +146,7 @@ Plan-03 目标：升级到 Supervisor-Worker 多 Agent 架构，实现领域隔�
 - `ecoagent/agent/__init__.py` — 更新
 - `ecoagent/agent/graph.py` — 更新
 - `ecoagent/agent/supervisor.py` — 更新
+- `ecoagent/infra/router_rules.py` — 新增
 - `ecoagent/infra/prompts/router.md` — 更新
 - `ecoagent/infra/prompts/synthesize.md` — 新建
 - `tests/test_agent.py` — 新增 Supervisor 集成测试类
@@ -223,8 +228,8 @@ Plan-03 目标：升级到 Supervisor-Worker 多 Agent 架构，实现领域隔�
 ## 当前状态
 
 - Task 3.1 ✅ (State & Graph 基础设施) — 2026-07-20
-- Task 3.2 ⬜ (BaseWorkerAgent & Worker Registry)
-- Task 3.3 ⬜ (Product/Order/Policy Worker Agents)
+- Task 3.2 ✅ (BaseWorkerAgent & Worker Registry) — 2026-07-21
+- Task 3.3 ✅ (Product/Order/Policy Worker Agents) — 2026-07-21
 - Task 3.4 ⬜ (Supervisor 集成 — 路由/Dispatch/合成/异常)
 - Task 3.5 ⬜ (Checkpoint + DB 一致性 + 并发保护)
 - Task 3.6 ⬜ (全量回归 + Spec 更新)

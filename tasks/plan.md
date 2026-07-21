@@ -10,7 +10,7 @@ Plan-01 和 Plan-02 已完成纯向量 RAG 和图谱增强检索。当前 Agent 
 
 ## Architecture
 
-### 模式选型: Supervisor + WorkerRegistry 可拔插链路
+### 模式选型: Supervisor + WorkerRegistry 可拔插链路 + 两层路由
 
 ```
 WorkerRegistry (单例, 在 agents/__init__.py)
@@ -19,11 +19,17 @@ WorkerRegistry (单例, 在 agents/__init__.py)
   └── register("policy", PolicyAgent)
 
 Supervisor Graph (动态构建)
-  ├── routing node (LLM 路由)
-  │     → 从 registry 读取可用 Worker 列表
-  │     → 分发到 product / order / policy / mixed / general
-  ├── execute_<name> nodes (动态生成, 每个 worker 一个)
-  │     → 函数式子图: 独立 ReAct 循环, 独立 LLM + tools
+  │
+  ├── Fast Path: 路由缓存 + 规则匹配 (零LLM)
+  │     检查顺序: session缓存 → 关键词/正则 → 问候直回
+  │     任一命中 → dispatch Worker 或 synthesize，不走 LLM
+  │
+  ├── Slow Path: LLM 路由 (仅当 Fast Path 无匹配)
+  │     从 registry 读取可用 Worker 列表，LLM 分析意图
+  │
+  ├── execute_&lt;name&gt; nodes (动态生成, 每个 worker 一个)
+  │     函数式子图: 独立 ReAct 循环, 独立 LLM + tools
+  │
   └── synthesize node (汇总回复)
 ```
 
@@ -39,12 +45,13 @@ Supervisor Graph (动态构建)
 
 | 边界 | 策略 | 实现方式 |
 |------|------|---------|
-| **无法路由** (闲聊/无类别) | Supervisor 直接回复，不调度 Worker | 路由 prompt 增加 `general` 类别；Supervisor 节点根据 `routing_decision` 决定是否 dispatch |
+| **无法路由** (闲聊/无类别) | Supervisor 直接回复，不调度 Worker | 规则层：问候/感谢直接回。LLM 层：`general` 类别 fallback |
 | **多类别混合** (e.g. 查订单+查商品) | Supervisor 先分派最相关 Worker，结果不满意再分派第二个 | `plan` 字段记录剩余待处理意图；每次 dispatch 后检查 plan |
 | **Worker 无可用** (key 缺失) | graceful skip: Supervisor 记录 warning，继续其他 Worker | 同 VLMDescriber `_enabled` 模式 |
 | **对话重置** | `reset()` 清空消息 + checkpoint | LangGraph MemorySaver checkpointer |
 | **空输入/超长输入** | 输入校验在入口层 | chat() 保留现有 ValueError + 加 token 截断 |
 | **推理循环超限** | Supervisor 10轮 + Worker 5轮 独立计数 | SupervisorState.iteration 双重限制 |
+| **同轮次连续问题** | 复用已知 `routing_decision`，不调路由 LLM | `AgentState.routing_decision` 持久化，`should_continue` 从 state 读取 |
 
 ---
 
@@ -124,15 +131,16 @@ db_session_pool ─────────── SQLite (WAL mode, single-write
       worker_results: dict[str, Any]               # {worker_name: result}
       current_phase: str                           # routing / executing / synthesizing / done
   ```
-- [ ] `ecoagent/agent/graph.py` — `build_supervisor_graph(checkpointer=None)` 返回 CompiledStateGraph
-  - Nodes: `supervisor_routing`, `execute_product`, `execute_order`, `execute_policy`, `synthesize`
-  - Edges: supervisor_routing → (execute_* | synthesize) → should_continue → supervisor_routing | END
-- [ ] Supervisor Node: 调用 LLM 路由，解析意图，填充 `plan` 字段
+- [ ] `ecoagent/agent/graph.py` — `build_supervisor_graph(llm_client, checkpointer=None, worker_registry=None)` 返回 CompiledStateGraph
+  - 当前 Nodes: `supervisor_routing`, `synthesize`
+  - 当前 Edges: supervisor_routing → synthesize → END
+  - Task 3.4: 添加 execute_\<name\> 节点 + should_continue 条件边
+- [ ] Supervisor Node: 调用 LLM 路由，解析意图，填充 `plan` 字段。路由 prompt 从 `ecoagent/infra/prompts/router.md` 加载（已有文件，需更新加入可用 Worker 列表和 plan 队列逻辑）
 - [ ] Supervisor Node 无法识别意图时 `routing_decision = "general"`，直接合成回复
 - [ ] `supervisor_routing` 检测 worker 不可用时（config 缺失）跳过对应的 worker
-- [ ] `agent/__init__.py` 更新导出：`CustomerServiceAgent`, `SupervisorState`, `build_supervisor_graph`
-- [ ] `CustomerServiceAgent.chat()` 保持签名不变，内部使用 Supervisor 图
-- [ ] 现有全部 `test_agent.py` 测试通过（向后兼容）
+- [ ] `agent/__init__.py` 更新导出：`SupervisorState`, `build_supervisor_graph`
+- [ ] `CustomerServiceAgent.chat()` 保持签名不变，内部使用 Supervisor 图（Task 3.4 实现）
+- [ ] 现有全部 `test_agent.py` 测试保持向后兼容（Task 3.4 切换图后验证）
 
 **Verification:**
 ```bash
@@ -144,7 +152,8 @@ uv run pytest tests/test_agent.py -x -v
 - `ecoagent/agent/state.py` — 新建
 - `ecoagent/agent/graph.py` — 新建
 - `ecoagent/agent/supervisor.py` — 新建
-- `ecoagent/agent/agents/__init__.py` — 新建（空）
+- `ecoagent/agent/agents/__init__.py` — 新建（WorkerRegistry）
+- `ecoagent/infra/prompts/router.md` — 更新（路由 prompt + 可用 Worker 列表）
 
 ---
 
@@ -158,18 +167,18 @@ uv run pytest tests/test_agent.py -x -v
   ```python
   @dataclass
   class WorkerContext:
-      config: Config
-      db_session: AsyncSession
-      llm_client: LLMClient
+      config: dict[str, Any]       # 运行时配置（LLM key, model 等）
+      db_session: AsyncSession | None = None
+      llm_client: LLMClient | None = None
       tool_registry: ToolRegistry | None = None
-
+  
   @dataclass  
   class WorkerResult:
-      response: str
-      messages: list[BaseMessage]
+      response: str = ""
+      messages: list[dict] = field(default_factory=list)
       error: str | None = None
-      trace_steps: list[TraceStep] | None = None
-
+      trace_steps: list[dict] = field(default_factory=list)
+  
   class BaseWorkerAgent(ABC):
       """Worker 基类: domain-specific ReAct loop"""
       name: str  # product / order / policy
@@ -177,8 +186,7 @@ uv run pytest tests/test_agent.py -x -v
       available_tools: list[str]
       
       async def process(self, user_input: str, 
-                        context: WorkerContext,
-                        chat_history: list[BaseMessage] | None = None) -> WorkerResult
+                        context: WorkerContext) -> WorkerResult
   ```
 - [ ] Worker 内部 ReAct 循环：`call_llm → execute_tools → should_continue`（5轮上限）
 - [ ] Worker 复用现有 `_TOOL_FUNCTIONS` 字典
@@ -234,7 +242,6 @@ uv run pytest tests/test_agents_policy.py -x -v
 - `ecoagent/agent/agents/order.py` — 新建
 - `ecoagent/agent/agents/policy.py` — 新建
 - `ecoagent/agent/agents/__init__.py` — 更新
-- `ecoagent/infra/prompts/product.md` — 可能微调
 - `tests/test_agents_product.py` — 新建
 - `tests/test_agents_order.py` — 新建
 - `tests/test_agents_policy.py` — 新建
@@ -248,10 +255,16 @@ uv run pytest tests/test_agents_policy.py -x -v
 **Acceptance criteria:**
 
 - [ ] `supervisor_routing` node:
-  - 调用 LLM 分析用户意图，输出 `routing_decision`（product/order/policy/mixed/general）
+  - **Level 1: 规则匹配**（零 LLM）：
+    - 规则从 `ecoagent/infra/routing_rules.py` 加载（声明式列表，不硬编码）
+    - 匹配类型：`greeting`（问候直回）、`keyword`（关键词）、`regex`（正则）
+    - 命中规则且唯一意图 → 填充 `routing_decision`，不调 LLM
+  - **Level 2: LLM 路由**（仅当 Level 1 无匹配或多意图时）：
+    - 调用 LLM 分析用户意图，输出 routing_decision（product/order/policy/mixed/general）
+    - 路由 prompt 从 `ecoagent/infra/prompts/router.md` 加载
+  - **会话缓存**：如果已有 `routing_decision`（同轮次历史），直接复用，不重新路由
   - mixed 时填充 `plan` 队列（e.g. `["order", "product"]`）
   - `routing_decision="general"` 时直接跳转到 synthesize（不 dispatch Worker）
-  - 记录 `current_phase = "routing"`
 
 - [ ] `execute_<worker>` nodes:
   - 创建 `WorkerContext`（隔离的 llm_client 实例）
@@ -268,7 +281,7 @@ uv run pytest tests/test_agents_policy.py -x -v
 
 - [ ] `synthesize` node:
   - 从 `worker_results` 读取各 Worker 回复
-  - 调用 LLM 生成统一的最终回复
+  - 调用 LLM 生成统一的最终回复，synthesize prompt 从 `ecoagent/infra/prompts/synthesize.md` 加载（新增）
   - 更新 `current_phase = "done"`
 
 - [ ] 所有异常路径：
@@ -290,10 +303,13 @@ uv run pytest tests/test_agent.py -x -v
 ```
 
 **Files likely touched:**
+- `ecoagent/infra/router_rules.py` — 新增（路由规则声明式列表）
 - `ecoagent/agent/supervisor.py` — 更新
 - `ecoagent/agent/__init__.py` — 更新
 - `ecoagent/agent/graph.py` — 更新
-- `tests/test_agent.py` — 新增测试类
+- `ecoagent/infra/prompts/router.md` — 更新（可用 Worker 列表注入）
+- `ecoagent/infra/prompts/synthesize.md` — 新增
+- `tests/test_agent.py` — 新增 Supervisor 集成测试类
 
 ---
 
