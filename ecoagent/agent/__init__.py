@@ -115,10 +115,26 @@ class CustomerServiceAgent:
         # 旧版单 Agent 图（向后兼容，供已有测试使用）
         self.graph = self._build_legacy_graph()
 
-        # Supervisor 多 Agent 图（Task 3.4 新架构）
+        # ── 运行时依赖 ──
+        from ecoagent.tools import create_registry
+
+        self._tool_registry = create_registry(self.session)
+
+        # ── Worker 注册表 ──
+        from ecoagent.agent.agents.order import OrderAgent
+        from ecoagent.agent.agents.policy import PolicyAgent
+        from ecoagent.agent.agents.product import ProductAgent
+
+        self._worker_registry: dict[str, Any] = {
+            "product": ProductAgent(),
+            "order": OrderAgent(),
+            "policy": PolicyAgent(),
+        }
+
+        # Supervisor 多 Agent 图（含 Worker 节点）
         self.supervisor_graph = build_supervisor_graph(
             llm_client=self.llm_client,
-            worker_registry=None,  # Slice 4 传入
+            worker_registry=self._worker_registry,
         )
 
     # ── 旧版图构建（向后兼容） ───────────────────────
@@ -232,21 +248,42 @@ class CustomerServiceAgent:
     async def chat(self, user_input: str) -> str:
         """处理用户输入并返回 Agent 回复（维护会话历史）。
 
-        TODO(Slice 4): 切换到 Supervisor 图。
+        内部使用 Supervisor 多 Agent 图实现路由 + Worker 执行 + 合成。
         """
         if not user_input.strip():
             raise ValueError("用户输入不能为空")
 
+        # 追加用户消息到会话历史
         self._messages.append(HumanMessage(content=user_input))
 
-        result = await self.graph.ainvoke({"messages": self._messages.copy(), "times": 0})
+        # 构建 Supervisor 图初始状态（含运行时依赖）
+        init_state: dict[str, Any] = {
+            "messages": list(self._messages),
+            "times": 0,
+            "routing_decision": None,
+            "plan": None,
+            "worker_results": {},
+            "current_phase": "routing",
+            "_tool_registry": self._tool_registry,
+            "_llm_client": self.llm_client,
+            "_db_session": self.session,
+            "_config": {
+                "api_key": self.config.llm_api_key,
+                "model": self.config.llm_model,
+            },
+            "_final_response": "",
+        }
 
-        # 更新会话历史
-        self._messages = result["messages"]
+        result = await self.supervisor_graph.ainvoke(init_state)
 
-        # 返回最后一条 AIMessage 的内容
-        last_msg = self._messages[-1]
-        return last_msg.content if last_msg.content else ""
+        # 提取最终回复
+        response = result.get("_final_response", "")
+
+        # 构建 AIMessage 加入会话历史，保持向后兼容
+        if response:
+            self._messages.append(AIMessage(content=response))
+
+        return response
 
     def get_conversation_history(self) -> list[LangChainBaseMessage]:
         """获取当前会话历史。"""

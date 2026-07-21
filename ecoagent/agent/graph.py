@@ -173,7 +173,11 @@ async def _synthesize(
             single = next(iter(valid.values()))
             response_text = single.get("response", "")
     else:
-        response_text = ""
+        # 无 Worker 被调度（general 意图）→ 调用 LLM 生成友好回复
+        if llm_client:
+            response_text = await _llm_greeting(state, llm_client)
+        else:
+            response_text = ""
 
     return {
         "current_phase": "done",
@@ -215,6 +219,46 @@ async def _llm_synthesize(
             if isinstance(info, dict) and info.get("response"):
                 parts.append(info["response"])
         return "\n\n".join(parts) if parts else ""
+
+
+async def _llm_greeting(
+    state: SupervisorState,
+    llm_client: LLMClient,
+) -> str:
+    """general 意图时调用 LLM 生成友好问候回复。
+
+    将对话消息传给 LLM，由 LLM 根据上下文生成自然回复。
+    """
+    from ecoagent.infra.llm import Message
+
+    messages = state.get("messages", [])
+    if not messages:
+        return ""
+
+    # 取最后几条消息作为上下文
+    recent = messages[-3:] if len(messages) > 3 else messages
+    contexts = []
+    for m in recent:
+        role = getattr(m, "type", "unknown")
+        content = m.content or "" if hasattr(m, "content") else ""
+        if content:
+            contexts.append(f"{role}: {content}")
+
+    prompt_lines = [
+        "你是一个友好的电商客服助手。请根据对话历史自然回复用户。",
+        "回复要简短、友好、口语化。不要提及你是 AI。",
+        "",
+        *contexts,
+    ]
+    prompt = "\n".join(prompt_lines)
+
+    try:
+        msg = Message(role="user", content=prompt)
+        response = await llm_client.chat(messages=[msg])
+        return response.content or ""
+    except Exception:
+        # 降级：简单的默认回复
+        return "您好！请问有什么可以帮您的？"
 
 
 async def _plan_dispatch(state: SupervisorState) -> dict[str, Any]:

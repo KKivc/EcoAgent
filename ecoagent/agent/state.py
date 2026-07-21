@@ -29,3 +29,20 @@ class SupervisorState(TypedDict):
 
     current_phase: str
     """当前阶段：routing / executing / synthesizing / done。"""
+
+    # ── 运行时依赖（由 CustomerServiceAgent 注入） ──
+
+    _tool_registry: Any | None
+    """工具注册表（Worker 执行 tool 时使用）。"""
+
+    _llm_client: Any | None
+    """LLM 客户端（Worker 独立 LLM 调用）。"""
+
+    _db_session: Any | None
+    """数据库会话（Worker 查 DB 时使用）。"""
+
+    _config: dict[str, Any]
+    """运行时配置（LLM API key 等）。"""
+
+    _final_response: str
+    """合成节点输出的最终回复文本。"""

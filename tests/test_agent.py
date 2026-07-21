@@ -665,7 +665,7 @@ class TestCustomerServiceAgentChat:
     @pytest.mark.asyncio
     async def test_chat_returns_string(self, agent, mock_llm):
         """chat() 返回字符串回复"""
-        mock_llm.set_chat_with_tools_response(LLMResponse(content="您好！"))
+        mock_llm._chat_response = LLMResponse(content="您好！")
         response = await agent.chat("你好")
         assert isinstance(response, str)
         assert response == "您好！"
@@ -673,7 +673,7 @@ class TestCustomerServiceAgentChat:
     @pytest.mark.asyncio
     async def test_chat_maintains_session(self, agent, mock_llm):
         """chat() 保持会话历史"""
-        mock_llm.set_chat_with_tools_response(LLMResponse(content="这是回复"))
+        mock_llm._chat_response = LLMResponse(content="这是回复")
         await agent.chat("第一个问题")
         await agent.chat("第二个问题")
 
