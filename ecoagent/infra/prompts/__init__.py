@@ -17,7 +17,11 @@ EXTRACT_SYSTEM_PROMPT = _read_prompt("extract_system")
 ROUTING_SYSTEM_PROMPT = _read_prompt("router")
 """System prompt for Supervisor intent routing."""
 
+SYNTHESIZE_PROMPT = _read_prompt("synthesize")
+"""System prompt for Supervisor response synthesis."""
+
 __all__ = [
     "EXTRACT_SYSTEM_PROMPT",
     "ROUTING_SYSTEM_PROMPT",
+    "SYNTHESIZE_PROMPT",
 ]
