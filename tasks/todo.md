@@ -124,21 +124,21 @@ Plan-03 目标：升级到 Supervisor-Worker 多 Agent 架构，实现领域隔�
 **Description:** 完整 Supervisor 图（routing → dispatch → synthesize）、异常路径覆盖、Trace 集成。
 
 **Acceptance criteria:**
-- [ ] routing → execute_\* → synthesize 完整流程
-- [ ] 两层路由：Level 1 规则匹配（关键词/正则）零 LLM；Level 2 LLM 路由处理模糊/混合意图
-- [ ] Session cache：同轮次连续问题复用已有 `routing_decision`，不重复调路由 LLM
-- [ ] 问候/感谢等 general 意图直接回复，不 dispatch Worker 也不调路由 LLM
-- [ ] should_continue：10 轮上限；plan 有剩余继续 routing；否则 synthesize → END
-- [ ] 所有 Worker 不可用 → 回复 "系统暂时无法处理"
-- [ ] 部分 Worker 失败 → 回复中标注失败部分
-- [ ] LLM 路由失败 → general，不调度 Worker
-- [ ] 所有 LLM prompt（路由/Worker/synthesize）从 `ecoagent/infra/prompts/*.md` 加载，不硬编码
+- [x] routing → execute_\* → synthesize 完整流程
+- [x] 两层路由：Level 1 规则匹配（关键词/正则）零 LLM；Level 2 LLM 路由处理模糊/混合意图
+- [x] Session cache：同轮次连续问题复用已有 `routing_decision`，不重复调路由 LLM
+- [x] 问候/感谢等 general 意图直接回复，不 dispatch Worker 也不调路由 LLM
+- [x] should_continue：10 轮上限；plan 有剩余继续 routing；否则 synthesize → END
+- [x] 所有 Worker 不可用 → 回复 "系统暂时无法处理"
+- [x] 部分 Worker 失败 → 回复中标注失败部分
+- [x] LLM 路由失败 → general，不调度 Worker
+- [x] 所有 LLM prompt（路由/Worker/synthesize）从 `ecoagent/infra/prompts/*.md` 加载，不硬编码
 - [ ] Trace 集成：每个 Node 记录 TraceStep，Worker tool_calls 嵌入
-- [ ] CustomerServiceAgent.chat() 走 Supervisor 图
-- [ ] 向后兼容：现有测试全部通过
+- [x] CustomerServiceAgent.chat() 走 Supervisor 图
+- [x] 向后兼容：现有测试全部通过
 
 **Verification:**
-- [ ] `uv run pytest tests/test_agent.py -x -v` 通过
+- [x] `uv run pytest tests/test_agent.py -x -v` 通过
 
 **Dependencies:** Task 3.3
 
@@ -156,12 +156,15 @@ Plan-03 目标：升级到 Supervisor-Worker 多 Agent 架构，实现领域隔�
 ---
 
 ### Checkpoint: After Tasks 3.1–3.4
-- [ ] `uv run pytest tests/test_agent.py -x -v` 通过
-- [ ] `uv run pytest tests/test_agents_base.py -x -v` 通过
-- [ ] `uv run pytest tests/test_agents_product.py -x -v` 通过
-- [ ] `uv run pytest tests/test_agents_order.py -x -v` 通过
-- [ ] `uv run pytest tests/test_agents_policy.py -x -v` 通过
-- [ ] `uv run ruff check .` 0 errors
+- [x] `uv run pytest tests/test_agent.py -x -v` 通过
+- [x] `uv run pytest tests/test_agents_base.py -x -v` 通过
+- [x] `uv run pytest tests/test_agents_product.py -x -v` 通过
+- [x] `uv run pytest tests/test_agents_order.py -x -v` 通过
+- [x] `uv run pytest tests/test_agents_policy.py -x -v` 通过
+- [x] `uv run pytest tests/test_supervisor_graph.py -x -v` 通过
+- [x] `uv run pytest tests/test_supervisor_routing.py -x -v` 通过
+- [x] `uv run pytest tests/test_router_rules.py -x -v` 通过
+- [x] `uv run ruff check .` 0 errors
 
 ---
 
@@ -230,6 +233,6 @@ Plan-03 目标：升级到 Supervisor-Worker 多 Agent 架构，实现领域隔�
 - Task 3.1 ✅ (State & Graph 基础设施) — 2026-07-20
 - Task 3.2 ✅ (BaseWorkerAgent & Worker Registry) — 2026-07-21
 - Task 3.3 ✅ (Product/Order/Policy Worker Agents) — 2026-07-21
-- Task 3.4 ⬜ (Supervisor 集成 — 路由/Dispatch/合成/异常)
+- Task 3.4 ✅ (Supervisor 集成 — 路由/Dispatch/合成/异常) — 2026-07-21
 - Task 3.5 ⬜ (Checkpoint + DB 一致性 + 并发保护)
 - Task 3.6 ⬜ (全量回归 + Spec 更新)

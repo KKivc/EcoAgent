@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 
 from ecoagent.infra.router_rules import (
     RoutingRule,
-    RoutingMatch,
     apply_rules,
     build_rules,
 )

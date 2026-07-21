@@ -131,7 +131,6 @@ def supervisor_routing_node(
     async def _node(state: SupervisorState) -> dict[str, Any]:
         messages = state.get("messages", [])
         plan = state.get("plan") or []
-        current_phase = state.get("current_phase", "routing")
 
         # ── 场景 A：plan 队列非空（mixed 意图的后续路由） ──
         # supervisor_routing 被再次调用，说明 plan 还有剩余

@@ -1,6 +1,6 @@
 """测试 — SupervisorState 数据结构"""
 
-from typing import Any
+from typing import get_args
 
 from ecoagent.agent.state import SupervisorState
 
@@ -32,11 +32,17 @@ class TestSupervisorStateStructure:
         assert msg_type.__origin__ is list
 
     def test_worker_results_is_dict(self):
-        """worker_results 字段类型含 dict"""
+        """worker_results 字段为 dict 类型（可能包装在 Annotated 中）"""
+
         hints = SupervisorState.__annotations__
         wr_type = hints["worker_results"]
-        assert hasattr(wr_type, "__origin__")
-        assert wr_type.__origin__ is dict
+        # Annotated[dict, reducer] → 取第一个参数
+        if hasattr(wr_type, "__origin__") and wr_type.__origin__ is not dict:
+            args = get_args(wr_type)
+            if args:
+                wr_type = args[0]
+        origin = getattr(wr_type, "__origin__", None) or wr_type
+        assert origin is dict
 
 
 class TestSupervisorStateDefaultConstruction:

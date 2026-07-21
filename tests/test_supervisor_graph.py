@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import HumanMessage
 from langgraph.graph import END
 
 from ecoagent.agent.graph import build_supervisor_graph
-from ecoagent.agent.supervisor import supervisor_routing_node
-from ecoagent.agent.state import SupervisorState
 from ecoagent.infra.llm import LLMResponse
 from tests.test_agent import MockLLMClient
 
@@ -207,3 +205,159 @@ class TestSupervisorGraphE2E:
         )
 
         assert result["current_phase"] == "done"
+
+
+class TestSupervisorGraphEdgeCases:
+    """Supervisor 图异常路径验证"""
+
+    @pytest.mark.asyncio
+    async def test_graph_with_level1_greeting_routing(self):
+        """Level 1 问候规则匹配 → general → synthesize → done"""
+        llm = MockLLMClient()
+        graph = build_supervisor_graph(llm_client=llm)
+        result = await graph.ainvoke(
+            {
+                "messages": [HumanMessage(content="您好")],
+                "times": 0,
+                "routing_decision": None,
+                "plan": None,
+                "worker_results": {},
+                "current_phase": "routing",
+            }
+        )
+
+        assert result["current_phase"] == "done"
+        assert result["routing_decision"] == "general"
+
+    @pytest.mark.asyncio
+    async def test_graph_with_level1_order_keyword(self):
+        """Level 1 订单关键词匹配 → order → synthesize（无 Worker）"""
+        llm = MockLLMClient()
+        graph = build_supervisor_graph(llm_client=llm)
+        result = await graph.ainvoke(
+            {
+                "messages": [HumanMessage(content="查一下订单")],
+                "times": 0,
+                "routing_decision": None,
+                "plan": None,
+                "worker_results": {},
+                "current_phase": "routing",
+            }
+        )
+
+        assert result["current_phase"] == "done"
+        assert result["routing_decision"] == "order"
+
+    @pytest.mark.asyncio
+    async def test_all_workers_fail(self):
+        """所有 Worker 返回 error → 合成 '系统暂时无法处理'"""
+        from ecoagent.agent.agents.base import BaseWorkerAgent, WorkerContext, WorkerResult
+
+        class FailingWorker(BaseWorkerAgent):
+            @property
+            def name(self) -> str:
+                return "product"
+            @property
+            def system_prompt(self) -> str:
+                return "test"
+            @property
+            def available_tools(self) -> list[str]:
+                return []
+            async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
+                return WorkerResult(error="Service unavailable")
+
+        llm = MockLLMClient()
+        llm.set_chat_response(LLMResponse(content='{"decision": "product"}'))
+
+        registry = {"product": FailingWorker()}
+        graph = build_supervisor_graph(llm_client=llm, worker_registry=registry)
+        result = await graph.ainvoke(
+            {
+                "messages": [HumanMessage(content="之前那个项目的状况")],
+                "times": 0,
+                "routing_decision": None,
+                "plan": None,
+                "worker_results": {},
+                "current_phase": "routing",
+                "_final_response": "",
+            }
+        )
+
+        assert result["current_phase"] == "done"
+        assert "无法处理" in result.get("_final_response", "")
+
+    @pytest.mark.asyncio
+    async def test_partial_worker_failure(self):
+        """部分 Worker 失败 → 回复中标明失败"""
+        from ecoagent.agent.agents.base import BaseWorkerAgent, WorkerContext, WorkerResult
+
+        class GoodWorker(BaseWorkerAgent):
+            @property
+            def name(self) -> str:
+                return "product"
+            @property
+            def system_prompt(self) -> str:
+                return "test"
+            @property
+            def available_tools(self) -> list[str]:
+                return []
+            async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
+                return WorkerResult(response="商品信息正常")
+
+        class BadWorker(BaseWorkerAgent):
+            @property
+            def name(self) -> str:
+                return "order"
+            @property
+            def system_prompt(self) -> str:
+                return "test"
+            @property
+            def available_tools(self) -> list[str]:
+                return []
+            async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
+                return WorkerResult(error="订单系统错误")
+
+        llm = MockLLMClient()
+        llm.set_chat_response(
+            LLMResponse(content='{"decision": "mixed", "plan": ["product", "order"]}')
+        )
+
+        registry = {"product": GoodWorker(), "order": BadWorker()}
+        graph = build_supervisor_graph(llm_client=llm, worker_registry=registry)
+        result = await graph.ainvoke(
+            {
+                "messages": [HumanMessage(content="之前那个项目的状况")],
+                "times": 0,
+                "routing_decision": None,
+                "plan": None,
+                "worker_results": {},
+                "current_phase": "routing",
+                "_final_response": "",
+            }
+        )
+
+        assert result["current_phase"] == "done"
+        final = result.get("_final_response", "")
+        assert "商品信息正常" in final
+        assert "暂时无法获取" in final or "order" in final
+
+    @pytest.mark.asyncio
+    async def test_no_llm_routing_fallback(self):
+        """LLM 返回无法解析的内容 → general，不调度 Worker"""
+        llm = MockLLMClient()
+        llm.set_chat_response(LLMResponse(content="我不理解"))
+
+        graph = build_supervisor_graph(llm_client=llm)
+        result = await graph.ainvoke(
+            {
+                "messages": [HumanMessage(content="一些无意义的输入")],
+                "times": 0,
+                "routing_decision": None,
+                "plan": None,
+                "worker_results": {},
+                "current_phase": "routing",
+            }
+        )
+
+        assert result["current_phase"] == "done"
+        assert result["routing_decision"] == "general"

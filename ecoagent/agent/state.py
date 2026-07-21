@@ -6,6 +6,16 @@ from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
 
+def _merge_worker_results(
+    existing: dict[str, Any],
+    update: dict[str, Any],
+) -> dict[str, Any]:
+    """合并 worker_results 字典（各 Worker 写入互不覆盖）。"""
+    merged = dict(existing)
+    merged.update(update)
+    return merged
+
+
 class SupervisorState(TypedDict):
     """Supervisor 图状态。
 
@@ -24,8 +34,11 @@ class SupervisorState(TypedDict):
     plan: list[str] | None
     """mixed 意图时的待处理队列，如 ["order", "product"]。"""
 
-    worker_results: dict[str, Any]
-    """各 Worker 执行结果：{worker_name: result_dict}。"""
+    worker_results: Annotated[dict[str, Any], _merge_worker_results]
+    """各 Worker 执行结果：{worker_name: result_dict}。
+
+    使用合并 reducer，各 Worker 写入互不覆盖。
+    """
 
     current_phase: str
     """当前阶段：routing / executing / synthesizing / done。"""
