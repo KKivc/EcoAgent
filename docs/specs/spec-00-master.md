@@ -98,16 +98,18 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 | **GraphStore** | ecoagent/rag/graph_store.py | Neo4j 实体关系存储（Plan-02 ✅） |
 | **EntityExtractor** | ecoagent/rag/extractor.py | LLM 实体/关系提取，5 实体 × 4 关系固定 schema（Plan-02 ✅） |
 | **Retriever** | ecoagent/rag/retriever.py | BM25(jieba) + 向量 + RRF + Reranker 混合检索（Plan-02 ✅） |
-| **全部测试** | tests/*.py | 28 个测试文件 |
+| **Agent Checkpoint** | ecoagent/agent/checkpoint.py | LangGraph MemorySaver + thread_id 恢复（Task 3.5 ✅） |
+| **全部测试** | tests/*.py | 29 个测试文件 |
 
 ### ⬜ 未实现模块（按优先级）
 
 | 模块 | 文件/说明 | 前置 |
 |---|---|---|
-| **Supervisor 升级** | ecoagent/agent/state.py + graph.py + supervisor.py + agents/ | 当前是单 Agent |
-| **Agent Checkpoint** | LangGraph MemorySaver (SQLite) | Agent 引擎 |
+| **Supervisor 升级** | ecoagent/agent/state.py + graph.py + supervisor.py + agents/ | ✅ 3.1-3.5 完成 |
+| **Agent Checkpoint** | LangGraph MemorySaver (thread_id 恢复) | ✅ Task 3.5 |
 | **FastAPI 后端** | ecoagent/api/main.py + schemas.py + routes | Agent + RAG |
-| **Worker Agents** | ProductAgent / OrderAgent / PolicyAgent | Supervisor |
+| **Worker Agents** | ProductAgent / OrderAgent / PolicyAgent | ✅ 3.3 完成 |
+| **Agent Checkpoint** | LangGraph MemorySaver (thread_id 恢复) | ✅ Task 3.5 |
 | **Memory 集成** | Memory → Agent 注入 | Memory + Agent |
 | **Chat UI** | ui/Home.py + Live Dissect | API |
 | **Trace Dashboard** | ui/pages/01_Trace_Dashboard.py | API + Trace |
@@ -161,7 +163,7 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 │  └──────────────────┬──────────────────────────┘                │
 │                     │                                           │
 │  ┌──────────────────▼──────────────────────────┐                │
-│  │  LangGraph Checkpoint (SQLite)               │  ⬜            │
+│  │  LangGraph Checkpoint (SQLite)               │  ✅ Task 3.5   │
 │  │  → 每次 state 变更自动保存                   │                │
 │  │  → thread_id 绑定多轮对话                     │                │
 │  └─────────────────────────────────────────────┘                │
@@ -240,7 +242,7 @@ cancel_order(session, order_no) → tuple[bool, str]
 get_user_membership(session, user_id) → dict
 ```
 
-### ✅ 已有测试（22 个测试文件）
+### ✅ 已有测试（28 个测试文件，583 用例全部通过）
 
 | 测试文件 | 覆盖内容 |
 |---|---|
@@ -342,16 +344,16 @@ E:\EcoAgent\
 │   ├── seed.py                  # ✅
 │   │
 │   ├── agent/
-│   │   ├── __init__.py          # ✅ 单 Agent（待升级）
-│   │   ├── graph.py             # ⬜ Graph 构建
-│   │   ├── state.py             # ⬜ AgentState 升级
-│   │   ├── supervisor.py        # ⬜ Supervisor Node
+│   │   ├── __init__.py          # ✅ Supervisor + 旧版图（向后兼容）
+│   │   ├── graph.py             # ✅ Supervisor Graph 构建
+│   │   ├── state.py             # ✅ SupervisorState
+│   │   ├── supervisor.py        # ✅ LLM 路由 Node
 │   │   └── agents/
-│   │       ├── __init__.py      # ⬜ Agent Registry
-│   │       ├── base.py          # ⬜ BaseAgent
-│   │       ├── product.py       # ⬜ ProductAgent
-│   │       ├── order.py         # ⬜ OrderAgent
-│   │       └── policy.py        # ⬜ PolicyAgent
+│   │       ├── __init__.py      # ✅ Agent Registry + WORKER_TOOLS
+│   │       ├── base.py          # ✅ BaseWorkerAgent
+│   │       ├── product.py       # ✅ ProductAgent
+│   │       ├── order.py         # ✅ OrderAgent
+│   │       └── policy.py        # ✅ PolicyAgent
 │   │
 │   ├── api/
 │   │   ├── __init__.py          # ✅
