@@ -225,7 +225,8 @@ class TestSupervisorRoutingNode:
 
         node = supervisor_routing_node(llm_client=llm)
         state: SupervisorState = {
-            "messages": [HumanMessage(content="退货并看看手机")],
+            # "之前那个项目的状况" — 不匹配 Level 1 关键词，让 LLM 处理
+            "messages": [HumanMessage(content="之前那个项目的状况")],
             "times": 0,
             "routing_decision": None,
             "plan": None,

@@ -11,40 +11,228 @@ from ecoagent.agent.supervisor import supervisor_routing_node
 from ecoagent.infra.llm import LLMClient
 
 
+# ── 条件路由工厂 ───────────────────────────────────
+
+
+def _make_decide_next(worker_names: set[str]):
+    """创建 supervisor_routing 后的条件路由函数。
+
+    当 graph 无 Worker 节点时，所有业务意图直接走 synthesize。
+    """
+
+    def _decide_next(state: SupervisorState) -> str:
+        decision = state.get("routing_decision", "general")
+        plan = state.get("plan") or []
+        phase = state.get("current_phase", "routing")
+
+        if phase == "synthesizing" or decision == "general":
+            return "synthesize"
+
+        if decision in worker_names:
+            return f"execute_{decision}"
+
+        if decision == "mixed" and plan:
+            if not worker_names:
+                return "synthesize"
+            return "plan_dispatch"
+
+        return "synthesize"
+
+    return _decide_next
+
+
+def _make_decide_dispatch(worker_names: set[str]):
+    """创建 plan_dispatch 后的条件路由函数。"""
+
+    def _decide_dispatch(state: SupervisorState) -> str:
+        decision = state.get("routing_decision", "general")
+        phase = state.get("current_phase", "routing")
+
+        if phase == "synthesizing" or decision == "general":
+            return "synthesize"
+
+        if decision in worker_names:
+            return f"execute_{decision}"
+
+        return "synthesize"
+
+    return _decide_dispatch
+
+
+def _make_should_continue(worker_names: set[str]):
+    """创建 Worker 执行后的条件路由函数。
+
+    plan 有剩余 → plan_dispatch（如 Worker 已注册），否则 → synthesize。
+    """
+
+    def _should_continue(state: SupervisorState) -> str:
+        plan = state.get("plan") or []
+        times = state.get("times", 0)
+
+        if times >= 10:
+            return "synthesize"
+
+        if plan and worker_names:
+            return "plan_dispatch"
+
+        return "synthesize"
+
+    return _should_continue
+
+
 # ── 图 Node 函数 ─────────────────────────────────────
 
 
-async def _synthesize(state: SupervisorState) -> dict[str, Any]:
-    """合成节点 — 生成最终回复。
+def _make_worker_nodes(
+    worker_registry: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """为注册表中每个 Worker 创建 execute_<name> 节点。
 
-    当前为占位实现（Task 3.4 将集成 LLM 回复合成），
-    仅标记 current_phase = "done" 结束流程。
-    """
-    # TODO(Task 3.4): 整合 worker_results 生成统一回复
-    return {"current_phase": "done"}
-
-
-# ── 条件路由 ─────────────────────────────────────────
-
-
-def _decide_next(state: SupervisorState) -> str:
-    """根据 state 决定 supervisor_routing 的下一个节点。
+    Args:
+        worker_registry: Worker 名称 → 实例的映射。
 
     Returns:
-        节点名称："synthesize"、"execute_product"、"execute_order" 等。
+        {节点名称: async node function} 字典。
     """
-    phase = state.get("current_phase", "routing")
-    decision = state.get("routing_decision", "general")
+    if not worker_registry:
+        return {}
 
-    if phase == "synthesizing":
-        return "synthesize"
+    from ecoagent.agent.agents.base import WorkerContext
 
-    if decision == "general":
-        return "synthesize"
+    nodes: dict[str, Any] = {}
+    for name, worker in worker_registry.items():
 
-    # product / order / policy / mixed
-    # 无 Worker 时走 synthesize（Task 3.2+ 将改为 execute_<name>）
-    return "synthesize"
+        async def _execute(
+            state: SupervisorState,
+            _worker=worker,
+            _name=name,
+        ) -> dict[str, Any]:
+            """执行单个 Worker 并记录结果。"""
+            # 提取最后一条用户消息
+            messages = state.get("messages", [])
+            user_input = ""
+            for m in reversed(messages):
+                if hasattr(m, "type") and m.type == "human":
+                    user_input = m.content or ""
+                    break
+
+            context = WorkerContext(
+                config=state.get("_config", {}),
+                llm_client=state.get("_llm_client"),
+                tool_registry=state.get("_tool_registry"),
+                db_session=state.get("_db_session"),
+            )
+
+            result = await _worker.process(user_input, context)
+
+            return {
+                "worker_results": {
+                    _name: {
+                        "response": result.response,
+                        "error": result.error,
+                        "trace_steps": result.trace_steps,
+                    }
+                },
+            }
+
+        nodes[f"execute_{name}"] = _execute
+    return nodes
+
+
+async def _synthesize(
+    state: SupervisorState,
+    llm_client: LLMClient | None = None,
+) -> dict[str, Any]:
+    """合成节点 — 整合 Worker 结果生成最终回复。"""
+    worker_results = state.get("worker_results", {})
+
+    valid = {
+        name: info
+        for name, info in worker_results.items()
+        if isinstance(info, dict) and info.get("response")
+    }
+    errors = {
+        name: info["error"]
+        for name, info in worker_results.items()
+        if isinstance(info, dict) and info.get("error")
+    }
+
+    if not valid and errors:
+        response_text = "非常抱歉，系统暂时无法处理您的问题，请稍后重试。"
+    elif valid and errors:
+        parts = []
+        for name, info in valid.items():
+            parts.append(info["response"])
+        error_names = "、".join(errors.keys())
+        parts.append(f"另外，{error_names}暂时无法获取，请稍后再试。")
+        response_text = "\n\n".join(parts)
+    elif valid:
+        if llm_client and len(valid) > 1:
+            response_text = await _llm_synthesize(worker_results, state, llm_client)
+        else:
+            single = next(iter(valid.values()))
+            response_text = single.get("response", "")
+    else:
+        response_text = ""
+
+    return {
+        "current_phase": "done",
+        "_final_response": response_text,
+    }
+
+
+async def _llm_synthesize(
+    worker_results: dict,
+    state: SupervisorState,
+    llm_client: LLMClient,
+) -> str:
+    """使用 LLM 合成多 Worker 回复。"""
+    from ecoagent.infra.llm import Message
+    from ecoagent.infra.prompts import SYNTHESIZE_PROMPT
+
+    result_lines = []
+    for name, info in worker_results.items():
+        if isinstance(info, dict):
+            resp = info.get("response", "")
+            err = info.get("error")
+            if err:
+                result_lines.append(f'"{name}": "（{err}）"')
+            else:
+                result_lines.append(f'"{name}": "{resp}"')
+        else:
+            result_lines.append(f'"{name}": "{info}"')
+
+    result_json = "{\n  " + ",\n  ".join(result_lines) + "\n}"
+    prompt = SYNTHESIZE_PROMPT + "\n\nWorker 结果：\n" + result_json
+
+    try:
+        msg = Message(role="user", content=prompt)
+        response = await llm_client.chat(messages=[msg])
+        return response.content or ""
+    except Exception:
+        parts = []
+        for name, info in worker_results.items():
+            if isinstance(info, dict) and info.get("response"):
+                parts.append(info["response"])
+        return "\n\n".join(parts) if parts else ""
+
+
+async def _plan_dispatch(state: SupervisorState) -> dict[str, Any]:
+    """Plan Dispatch 节点 — 从 plan 队列弹出下一个 Worker。"""
+    plan = state.get("plan") or []
+
+    if not plan:
+        return {"current_phase": "synthesizing"}
+
+    next_worker = plan[0]
+    remaining = plan[1:] if len(plan) > 1 else None
+
+    return {
+        "routing_decision": next_worker,
+        "plan": remaining,
+        "current_phase": "executing",
+        "times": state.get("times", 0) + 1,
+    }
 
 
 # ── 图构建 ───────────────────────────────────────────
@@ -60,28 +248,68 @@ def build_supervisor_graph(
     Args:
         llm_client: LLM 客户端（用于路由和合成）。
         checkpointer: LangGraph Checkpointer（可选，Task 3.5）。
-        worker_registry: Worker 注册表（可选，Task 3.2）。
+        worker_registry: Worker 注册表（可选）。
 
     Returns:
         编译后的 CompiledStateGraph。
     """
     builder = StateGraph(SupervisorState)
 
-    # ── 节点，每一个步骤 ──
+    # ── 获取已注册 Worker 名称 ──
+    worker_names: set[str] = set()
+    if worker_registry:
+        worker_names = {name for name in worker_registry if name in ("product", "order", "policy")}
+
+    # ── 核心节点 ──
     builder.add_node("supervisor_routing", supervisor_routing_node(llm_client))
-    builder.add_node("synthesize", _synthesize)
+
+    # plan_dispatch 仅在有 Worker 时添加
+    if worker_names:
+        builder.add_node("plan_dispatch", _plan_dispatch)
+
+    # ── Worker 节点（动态生成） ──
+    worker_nodes = _make_worker_nodes(worker_registry)
+    for node_name, node_fn in worker_nodes.items():
+        builder.add_node(node_name, node_fn)
+
+    # ── 合成节点 ──
+    if llm_client:
+
+        async def _synthesize_with_llm(state: SupervisorState) -> dict[str, Any]:
+            return await _synthesize(state, llm_client=llm_client)
+
+        builder.add_node("synthesize", _synthesize_with_llm)
+    else:
+        builder.add_node("synthesize", _synthesize)
 
     builder.set_entry_point("supervisor_routing")
 
-    # ── supervisor_routing → 条件边 步骤间的连接线 ──
-    # Task 3.2+: 将添加 execute_<name> 分支
-    builder.add_conditional_edges(
-        "supervisor_routing",
-        _decide_next,
-        {
-            "synthesize": "synthesize",
-        },
-    )
+    # ── 条件边工厂 ──
+    decide_next = _make_decide_next(worker_names)
+    decide_dispatch = _make_decide_dispatch(worker_names)
+    should_continue = _make_should_continue(worker_names)
+
+    # ── 边：supervisor_routing → 条件路由 ──
+    routing_targets: dict[str, str] = {"synthesize": "synthesize"}
+    if worker_names:
+        routing_targets["plan_dispatch"] = "plan_dispatch"
+        for name in worker_nodes:
+            routing_targets[name] = name
+    builder.add_conditional_edges("supervisor_routing", decide_next, routing_targets)
+
+    # ── 边：plan_dispatch → 条件路由 ──
+    if worker_names:
+        dispatch_targets: dict[str, str] = {"synthesize": "synthesize"}
+        for name in worker_nodes:
+            dispatch_targets[name] = name
+        builder.add_conditional_edges("plan_dispatch", decide_dispatch, dispatch_targets)
+
+        # ── 边：execute_<name> → 条件路由 ──
+        cont_targets: dict[str, str] = {"synthesize": "synthesize"}
+        if worker_names:
+            cont_targets["plan_dispatch"] = "plan_dispatch"
+        for node_name in worker_nodes:
+            builder.add_conditional_edges(node_name, should_continue, cont_targets)
 
     # ── synthesize → END ──
     builder.add_edge("synthesize", END)

@@ -1,4 +1,4 @@
-"""Supervisor 路由 Node — 意图分析与 Worker 分派决策"""
+"""Supervisor 路由 Node — 两层路由（Level 1 规则 + Level 2 LLM）"""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from langchain_core.messages import BaseMessage as LangChainBaseMessage
 from ecoagent.agent.state import SupervisorState
 from ecoagent.infra.llm import LLMClient, Message
 from ecoagent.infra.prompts import ROUTING_SYSTEM_PROMPT
+from ecoagent.infra.router_rules import apply_rules, build_rules, RoutingMatch
 
 
 def _format_chat_history(messages: list[LangChainBaseMessage]) -> str:
@@ -22,6 +23,14 @@ def _format_chat_history(messages: list[LangChainBaseMessage]) -> str:
         if content:
             parts.append(f"{role}: {content}")
     return "\n".join(parts) if parts else "(无历史)"
+
+
+def _extract_last_user_input(messages: list[LangChainBaseMessage]) -> str:
+    """从对话消息中提取最后一条用户输入。"""
+    for m in reversed(messages):
+        if hasattr(m, "type") and m.type == "human":
+            return m.content or ""
+    return ""
 
 
 # ── 路由逻辑 ─────────────────────────────────────────
@@ -71,7 +80,7 @@ async def route_intent(
 ) -> tuple[str, list[str] | None]:
     """分析用户意图，返回 (routing_decision, plan)。
 
-    调用llm
+    调用 LLM 进行路由分类。
 
     Args:
         messages: 对话历史（LangChain BaseMessage 列表）。
@@ -81,15 +90,8 @@ async def route_intent(
         (decision, plan) 元组。
     """
     # 分离最后一条用户消息和历史
-    user_input = ""
     chat_history = list(messages)
-
-    if messages:
-        last_msg = messages[-1]
-        if hasattr(last_msg, "content") and last_msg.content:
-            user_input = last_msg.content
-
-    # 格式化历史（排除最后一条 user 消息）
+    user_input = _extract_last_user_input(messages)
     history_text = _format_chat_history(chat_history[:-1]) if len(chat_history) > 1 else "(无历史)"
 
     prompt = (
@@ -115,6 +117,10 @@ def supervisor_routing_node(
 ) -> Any:
     """创建 Supervisor 路由 Node 的工厂函数。
 
+    两层路由：
+    - Level 1：规则匹配（问候/关键词/正则），零 LLM
+    - Level 2：LLM 路由（仅当 Level 1 无明确匹配时）
+
     Args:
         llm_client: LLM 客户端。
 
@@ -123,12 +129,43 @@ def supervisor_routing_node(
     """
 
     async def _node(state: SupervisorState) -> dict[str, Any]:
-        messages = state["messages"]
-        decision, plan = await route_intent(messages, llm_client)
+        messages = state.get("messages", [])
+        plan = state.get("plan") or []
+        current_phase = state.get("current_phase", "routing")
 
-        update: dict[str, Any] = {
+        # ── 场景 A：plan 队列非空（mixed 意图的后续路由） ──
+        # supervisor_routing 被再次调用，说明 plan 还有剩余
+        # 但此时应走 plan_dispatch（graph 条件边处理），这里不重复 pop
+        if plan:
+            return {
+                "current_phase": "executing",
+                "times": state.get("times", 0),
+            }
+
+        # ── 提取用户输入 ──
+        user_input = _extract_last_user_input(messages)
+
+        # ── Level 1：规则匹配（零 LLM） ──
+        rule_match: RoutingMatch | None = apply_rules(user_input, build_rules())
+        if rule_match:
+            decision = rule_match.decision
+            update: dict[str, Any] = {
+                "routing_decision": decision,
+                "plan": None,
+                "times": state.get("times", 0) + 1,
+            }
+            if decision in ("product", "order", "policy", "mixed"):
+                update["current_phase"] = "executing"
+            else:
+                update["current_phase"] = "synthesizing"
+            return update
+
+        # ── Level 2：LLM 路由 ──
+        decision, new_plan = await route_intent(messages, llm_client)
+
+        update = {
             "routing_decision": decision,
-            "plan": plan if decision == "mixed" else None,
+            "plan": new_plan if decision == "mixed" else None,
             "times": state.get("times", 0) + 1,
         }
 

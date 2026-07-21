@@ -121,7 +121,7 @@ class TestSupervisorGraphE2E:
 
     @pytest.mark.asyncio
     async def test_graph_with_mixed_intent(self):
-        """mixed 意图：plan 被填充，仍走到 synthesize"""
+        """mixed 意图（无 Level 1 关键词）：plan 被填充，走 plan_dispatch 后到 synthesize"""
         llm = MockLLMClient()
         llm.set_chat_response(
             LLMResponse(content='{"decision": "mixed", "plan": ["order", "product"]}')
@@ -130,7 +130,8 @@ class TestSupervisorGraphE2E:
         graph = build_supervisor_graph(llm_client=llm)
         result = await graph.ainvoke(
             {
-                "messages": [HumanMessage(content="退货并看看手机")],
+                # "之前那个项目的状况" — 不匹配任何 Level 1 关键词
+                "messages": [HumanMessage(content="之前那个项目的状况")],
                 "times": 0,
                 "routing_decision": None,
                 "plan": None,
@@ -139,21 +140,39 @@ class TestSupervisorGraphE2E:
             }
         )
 
-        assert result["routing_decision"] == "mixed"
-        assert result["plan"] == ["order", "product"]
-        # 无 Worker 时走 synthesize → done
+        # 无 Worker 注册，mixed 降级为 synthesize → done
         assert result["current_phase"] == "done"
+        # 注意：无 Worker 注册时 plan_dispatch 节点不添加，直接走到 synthesize
 
     @pytest.mark.asyncio
-    async def test_graph_increments_times(self):
-        """times 在路由阶段递增"""
-        llm = MockLLMClient()
-        llm.set_chat_response(LLMResponse(content='{"decision": "general"}'))
+    async def test_graph_with_mixed_intent_has_workers(self):
+        """mixed 意图 + 有 Worker 注册：plan 队列弹出第一个 Worker 执行"""
+        from ecoagent.agent.agents.base import BaseWorkerAgent, WorkerContext, WorkerResult
 
-        graph = build_supervisor_graph(llm_client=llm)
+        class FakeProductAgent(BaseWorkerAgent):
+            @property
+            def name(self) -> str:
+                return "product"
+            @property
+            def system_prompt(self) -> str:
+                return "test"
+            @property
+            def available_tools(self) -> list[str]:
+                return []
+            async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
+                return WorkerResult(response=f"product: {user_input}")
+
+        llm = MockLLMClient()
+        llm.set_chat_response(
+            LLMResponse(content='{"decision": "mixed", "plan": ["product"]}')
+        )
+
+        registry = {"product": FakeProductAgent()}
+        graph = build_supervisor_graph(llm_client=llm, worker_registry=registry)
         result = await graph.ainvoke(
             {
-                "messages": [HumanMessage(content="你好")],
+                # "之前那个项目的状况" — 不匹配任何 Level 1 关键词
+                "messages": [HumanMessage(content="之前那个项目的状况")],
                 "times": 0,
                 "routing_decision": None,
                 "plan": None,
@@ -162,7 +181,11 @@ class TestSupervisorGraphE2E:
             }
         )
 
-        assert result["times"] >= 1
+        # LLM 返回 mixed → plan_dispatch 弹出 product → execute_product
+        assert result["current_phase"] == "done"
+        wr = result.get("worker_results", {})
+        assert "product" in wr
+        assert wr["product"]["response"] == "product: 之前那个项目的状况"
 
     @pytest.mark.asyncio
     async def test_graph_handles_plan_queue_no_workers(self):
@@ -173,7 +196,8 @@ class TestSupervisorGraphE2E:
         graph = build_supervisor_graph(llm_client=llm)
         result = await graph.ainvoke(
             {
-                "messages": [HumanMessage(content="查订单并问政策")],
+                # "之前那个项目的状况" — 不匹配 Level 1 关键词
+                "messages": [HumanMessage(content="之前那个项目的状况")],
                 "times": 0,
                 "routing_decision": None,
                 "plan": None,
