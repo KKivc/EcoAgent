@@ -1,10 +1,13 @@
 """测试 — OrderQueryTool / OrderReturnTool"""
 
+import asyncio
+
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from ecoagent.data.models import Base, Order
+from ecoagent.tools import cancel_order
 from ecoagent.tools.order import OrderQueryTool, OrderReturnTool
 from ecoagent.tools.registry import ToolRegistry
 
@@ -181,3 +184,59 @@ async def test_register_and_execute_via_registry(seeded_session):
 
     result2 = await registry.execute("order_return", order_no="ORD-002")
     assert "退货" in result2 or "退换" in result2
+
+
+# ── 并发取消竞争测试 ─────────────────────────
+
+
+@pytest_asyncio.fixture
+async def seeded_session_factory():
+    """创建独立的 session factory，用于并发测试。"""
+    engine = create_async_engine(TEST_DB_URL)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as s:
+        # 插入种子数据
+        s.add_all(
+            [
+                Order(
+                    order_no="ORD-001",
+                    user_id=1,
+                    product_id=1,
+                    quantity=1,
+                    total_price=6999.0,
+                    status="pending",
+                ),
+                Order(
+                    order_no="ORD-002",
+                    user_id=1,
+                    product_id=2,
+                    quantity=2,
+                    total_price=7998.0,
+                    status="shipped",
+                ),
+            ]
+        )
+        await s.flush()
+        yield factory
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_cancel_order_concurrent(seeded_session_factory):
+    """两个并发取消请求仅第一个成功（原子 UPDATE 竞争保护）。"""
+    async with seeded_session_factory() as s1:
+        async with seeded_session_factory() as s2:
+            result1, result2 = await asyncio.gather(
+                cancel_order(s1, "ORD-001"),
+                cancel_order(s2, "ORD-001"),
+            )
+
+    successes = [r for r in (result1, result2) if r[0] is True]
+    failures = [r for r in (result1, result2) if r[0] is False]
+
+    assert len(successes) == 1, f"期望 1 个成功，实际 {len(successes)}"
+    assert len(failures) == 1, f"期望 1 个失败，实际 {len(failures)}"
+    assert "已成功" in successes[0][1]
+    assert "不可取消" in failures[0][1] or "状态已变更" in failures[0][1]

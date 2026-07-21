@@ -50,7 +50,7 @@ class Config:
     chroma_path: str = "data/chromadb"
 
     # Database
-    database_url: str = "sqlite+aiosqlite:///data/ecoagent.db"
+    database_url: str = "sqlite+aiosqlite:///data/ecoagent.db?mode=wal"
 
 
 def load_config() -> Config:
@@ -80,5 +80,5 @@ def load_config() -> Config:
         neo4j_user=os.getenv("NEO4J_USER", "neo4j"),
         neo4j_password=os.getenv("NEO4J_PASSWORD", "ecoagent2024"),
         chroma_path=os.getenv("CHROMA_PATH", "data/chromadb"),
-        database_url=os.getenv("DATABASE_URL", "sqlite+aiosqlite:///data/ecoagent.db"),
+        database_url=os.getenv("DATABASE_URL", "sqlite+aiosqlite:///data/ecoagent.db?mode=wal"),
     )

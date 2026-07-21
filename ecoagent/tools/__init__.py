@@ -4,6 +4,7 @@
 每个工具包含 OpenAI-compatible function calling schema 定义。
 """
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ecoagent.data.models import Order, Product
@@ -251,21 +252,26 @@ async def cancel_order(
     session: AsyncSession,
     order_no: str,
 ) -> tuple[bool, str]:
-    """取消订单。只有待处理（pending）状态的订单可取消。"""
+    """取消订单。使用原子 UPDATE + WHERE status='pending' 确保并发安全。"""
     if not order_no:
         return False, "订单号不能为空"
 
-    repo = OrderRepository(session)
-    order = await repo.get_by_order_no(order_no)
+    # 原子 UPDATE：仅当订单处于 pending 状态时才更新
+    stmt = text(
+        "UPDATE orders SET status='cancelled', updated_at=CURRENT_TIMESTAMP "
+        "WHERE order_no=:order_no AND status='pending'"
+    )
+    result = await session.execute(stmt, {"order_no": order_no})
+    await session.flush()
 
-    if order is None:
-        return False, f"订单 {order_no} 不存在"
-
-    if order.status != "pending":
+    if result.rowcount == 0:
+        # 未命中 → 检查原因
+        repo = OrderRepository(session)
+        order = await repo.get_by_order_no(order_no)
+        if order is None:
+            return False, f"订单 {order_no} 不存在"
         return False, f"订单当前状态为「{order.status}」，不可取消"
 
-    order.status = "cancelled"
-    await session.flush()
     return True, f"订单 {order_no} 已成功取消"
 
 
