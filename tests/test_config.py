@@ -25,7 +25,7 @@ class TestLoadConfig:
         assert cfg.llm_api_key == ""
         assert cfg.llm_base_url == "https://opencode.ai/zen/go/v1"
         assert cfg.llm_model == "deepseek-v4-flash"
-        assert cfg.database_url == "sqlite+aiosqlite:///data/ecoagent.db"
+        assert cfg.database_url == "sqlite+aiosqlite:///data/ecoagent.db?mode=wal"
 
     def test_config_dataclass_defaults(self):
         """Config dataclass 默认值与 load_config() 一致"""

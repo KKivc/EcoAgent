@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, StateGraph
 
 from ecoagent.agent.state import SupervisorState
 from ecoagent.agent.supervisor import supervisor_routing_node
-from ecoagent.infra.llm import LLMClient
+from ecoagent.infra.llm import LLMClient, Message
 
 
 # ── 条件路由工厂 ───────────────────────────────────
@@ -25,7 +26,10 @@ def _make_decide_next(worker_names: set[str]):
         plan = state.get("plan") or []
         phase = state.get("current_phase", "routing")
 
-        if phase == "synthesizing" or decision == "general":
+        if phase == "synthesizing":
+            return "synthesize"
+
+        if decision == "general":
             return "synthesize"
 
         if decision in worker_names:
@@ -104,10 +108,15 @@ def _make_worker_nodes(
 
         async def _execute(
             state: SupervisorState,
+            config: RunnableConfig | None = None,
             _worker=worker,
             _name=name,
         ) -> dict[str, Any]:
-            """执行单个 Worker 并记录结果。"""
+            """执行单个 Worker 并记录结果。
+
+            运行时依赖（_llm_client、tool_registry 等）从 config 读取，
+            不保存在 checkpoint 状态中。
+            """
             # 提取最后一条用户消息
             messages = state.get("messages", [])
             user_input = ""
@@ -116,11 +125,13 @@ def _make_worker_nodes(
                     user_input = m.content or ""
                     break
 
+            cfg_extra = (config or {}).get("configurable", {})
+
             context = WorkerContext(
-                config=state.get("_config", {}),
-                llm_client=state.get("_llm_client"),
-                tool_registry=state.get("_tool_registry"),
-                db_session=state.get("_db_session"),
+                config=cfg_extra.get("_config", {}),
+                llm_client=cfg_extra.get("_llm_client"),
+                tool_registry=cfg_extra.get("_tool_registry"),
+                db_session=cfg_extra.get("_db_session"),
             )
 
             result = await _worker.process(user_input, context)
@@ -173,9 +184,30 @@ async def _synthesize(
             single = next(iter(valid.values()))
             response_text = single.get("response", "")
     else:
-        # 无 Worker 被调度（general 意图）→ 调用 LLM 生成友好回复
+        # general 意图：无 Worker 被调度，LLM 根据对话历史自然回复
         if llm_client:
-            response_text = await _llm_greeting(state, llm_client)
+            messages = state.get("messages", [])
+            recent = messages[-3:] if len(messages) > 3 else messages
+            contexts = []
+            for m in recent:
+                role = getattr(m, "type", "unknown")
+                content = m.content or "" if hasattr(m, "content") else ""
+                if content:
+                    contexts.append(f"{role}: {content}")
+            prompt = "\n".join(
+                [
+                    "你是一个友好的电商客服助手。请根据对话历史自然回复用户。",
+                    "回复要简短、友好、口语化。不要提及你是 AI。",
+                    "",
+                    *contexts,
+                ]
+            )
+            try:
+                msg = Message(role="user", content=prompt)
+                response = await llm_client.chat(messages=[msg])
+                response_text = response.content or ""
+            except Exception:
+                response_text = ""
         else:
             response_text = ""
 
@@ -191,7 +223,6 @@ async def _llm_synthesize(
     llm_client: LLMClient,
 ) -> str:
     """使用 LLM 合成多 Worker 回复。"""
-    from ecoagent.infra.llm import Message
     from ecoagent.infra.prompts import SYNTHESIZE_PROMPT
 
     result_lines = []
@@ -219,46 +250,6 @@ async def _llm_synthesize(
             if isinstance(info, dict) and info.get("response"):
                 parts.append(info["response"])
         return "\n\n".join(parts) if parts else ""
-
-
-async def _llm_greeting(
-    state: SupervisorState,
-    llm_client: LLMClient,
-) -> str:
-    """general 意图时调用 LLM 生成友好问候回复。
-
-    将对话消息传给 LLM，由 LLM 根据上下文生成自然回复。
-    """
-    from ecoagent.infra.llm import Message
-
-    messages = state.get("messages", [])
-    if not messages:
-        return ""
-
-    # 取最后几条消息作为上下文
-    recent = messages[-3:] if len(messages) > 3 else messages
-    contexts = []
-    for m in recent:
-        role = getattr(m, "type", "unknown")
-        content = m.content or "" if hasattr(m, "content") else ""
-        if content:
-            contexts.append(f"{role}: {content}")
-
-    prompt_lines = [
-        "你是一个友好的电商客服助手。请根据对话历史自然回复用户。",
-        "回复要简短、友好、口语化。不要提及你是 AI。",
-        "",
-        *contexts,
-    ]
-    prompt = "\n".join(prompt_lines)
-
-    try:
-        msg = Message(role="user", content=prompt)
-        response = await llm_client.chat(messages=[msg])
-        return response.content or ""
-    except Exception:
-        # 降级：简单的默认回复
-        return "您好！请问有什么可以帮您的？"
 
 
 async def _plan_dispatch(state: SupervisorState) -> dict[str, Any]:

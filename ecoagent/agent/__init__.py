@@ -12,6 +12,7 @@ from langgraph.graph.message import add_messages
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import TypedDict
 
+from ecoagent.agent.checkpoint import create_checkpointer
 from ecoagent.agent.graph import build_supervisor_graph
 from ecoagent.agent.state import SupervisorState
 from ecoagent.config import Config
@@ -131,10 +132,12 @@ class CustomerServiceAgent:
             "policy": PolicyAgent(),
         }
 
-        # Supervisor 多 Agent 图（含 Worker 节点）
+        # Supervisor 多 Agent 图（含 Worker 节点 + Checkpoint）
+        self._checkpointer = create_checkpointer()
         self.supervisor_graph = build_supervisor_graph(
             llm_client=self.llm_client,
             worker_registry=self._worker_registry,
+            checkpointer=self._checkpointer,
         )
 
     # ── 旧版图构建（向后兼容） ───────────────────────
@@ -256,7 +259,7 @@ class CustomerServiceAgent:
         # 追加用户消息到会话历史
         self._messages.append(HumanMessage(content=user_input))
 
-        # 构建 Supervisor 图初始状态（含运行时依赖）
+        # 构建 Supervisor 图初始状态（不含运行时依赖——已移到 config）
         init_state: dict[str, Any] = {
             "messages": list(self._messages),
             "times": 0,
@@ -264,17 +267,24 @@ class CustomerServiceAgent:
             "plan": None,
             "worker_results": {},
             "current_phase": "routing",
-            "_tool_registry": self._tool_registry,
-            "_llm_client": self.llm_client,
-            "_db_session": self.session,
-            "_config": {
-                "api_key": self.config.llm_api_key,
-                "model": self.config.llm_model,
-            },
             "_final_response": "",
         }
 
-        result = await self.supervisor_graph.ainvoke(init_state)
+        result = await self.supervisor_graph.ainvoke(
+            init_state,
+            config={
+                "configurable": {
+                    "thread_id": self.thread_id or "default",
+                    "_tool_registry": self._tool_registry,
+                    "_llm_client": self.llm_client,
+                    "_db_session": self.session,
+                    "_config": {
+                        "api_key": self.config.llm_api_key,
+                        "model": self.config.llm_model,
+                    },
+                }
+            },
+        )
 
         # 提取最终回复
         response = result.get("_final_response", "")
@@ -290,8 +300,12 @@ class CustomerServiceAgent:
         return self._messages.copy()
 
     def reset_conversation(self) -> None:
-        """重置会话历史。"""
+        """重置会话历史和 checkpoint。"""
         self._messages = []
+        # 生成新 thread_id 丢弃旧的 checkpoint 状态
+        import uuid
+
+        self.thread_id = str(uuid.uuid4())
 
 
 # ── 导出 ─────────────────────────────────────────────────
