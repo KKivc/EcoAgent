@@ -75,3 +75,37 @@ class DocumentListResponse(BaseModel):
 
     documents: list[DocumentItem]
     total: int
+
+
+# ── Settings ────────────────────────────────────────────────
+
+
+class SettingsResponse(BaseModel):
+    """运行时配置读取响应。"""
+
+    llm_model: str | None = None
+    llm_temperature: str | None = None
+    top_k: str | None = None
+    retrieval_mode: str | None = None
+
+
+class SettingsUpdateRequest(BaseModel):
+    """运行时配置更新请求。
+
+    使用 ``extra="allow"`` 让敏感/未知字段也能传递到路由层进行校验。
+    """
+
+    model_config = {"extra": "allow"}
+
+    llm_model: str | None = None
+    llm_temperature: float | None = None
+    top_k: int | None = None
+    retrieval_mode: str | None = None
+
+
+class SettingsUpdateResponse(BaseModel):
+    """运行时配置更新响应。"""
+
+    status: str = "ok"
+    updated_fields: list[str] = []
+    rejected_fields: list[str] = []

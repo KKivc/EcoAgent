@@ -72,10 +72,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         app.state.kbrag = None
 
     # Runtime settings
-    app.state.settings = {
-        "api_key": cfg.llm_api_key,
-        "model": cfg.llm_model,
-    }
+    from ecoagent.infra.settings import RuntimeSettings
+
+    app.state.settings = RuntimeSettings()
 
     yield
 
@@ -95,8 +94,8 @@ app.add_middleware(
         "http://localhost:8501",
         "http://localhost:8000",
     ],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["*"],     # 允许所有 HTTP 方法（GET, POST, PUT, DELETE...）
+    allow_headers=["*"],     # 允许所有请求头
 )
 
 app.include_router(routes_router, prefix="/api")
