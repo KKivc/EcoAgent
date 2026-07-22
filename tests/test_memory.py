@@ -194,6 +194,43 @@ class TestShortTermMemory:
         assert entry["content"] == "你好世界"
         assert isinstance(entry["timestamp"], float)
 
+    # ── 4.6.1 增强: get_message ─────────────────────────
+
+    @pytest.mark.asyncio
+    async def test_get_message_by_msg_id(self):
+        """get_message 按 msg_id 取回单条消息原文"""
+        from ecoagent.infra.memory import ShortTermMemory
+        from fakeredis import FakeAsyncRedis
+
+        mem = ShortTermMemory(client=FakeAsyncRedis())
+        mid = await mem.append("s_get", "user", "查我")
+        entry = await mem.get_message(mid)
+        assert entry is not None
+        assert entry["msg_id"] == mid
+        assert entry["role"] == "user"
+        assert entry["content"] == "查我"
+
+    @pytest.mark.asyncio
+    async def test_get_message_nonexistent(self):
+        """不存在的 msg_id 返回 None"""
+        from ecoagent.infra.memory import ShortTermMemory
+        from fakeredis import FakeAsyncRedis
+
+        mem = ShortTermMemory(client=FakeAsyncRedis())
+        result = await mem.get_message("no_such_id_1_abcdef")
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_get_message_wrong_session(self):
+        """msg_id 格式合法但 session 不存在 → 返回 None"""
+        from ecoagent.infra.memory import ShortTermMemory
+        from fakeredis import FakeAsyncRedis
+
+        mem = ShortTermMemory(client=FakeAsyncRedis())
+        await mem.append("real_sess", "user", "存在")
+        result = await mem.get_message("ghost_1_abc123")
+        assert result is None
+
 
 # ═══════════════════════════════════════════════════════════
 # LongTermMemory 测试

@@ -110,6 +110,38 @@ class ShortTermMemory:
                 messages.append({"role": role, "content": content})
         return messages
 
+    async def get_message(self, msg_id: str) -> dict[str, Any] | None:
+        """按 msg_id 获取单条消息原文。
+
+        msg_id 格式: ``{session_id}_{turn}_{hex}``，从中提取 session_id。
+
+        Args:
+            msg_id: 消息 ID
+
+        Returns:
+            消息字典，或 None（不存在 / 格式错误）
+        """
+        # msg_id = {session_id}_{turn}_{hex}
+        # rsplit 从右切 2 刀，session_id 段可含下划线
+        parts = msg_id.rsplit("_", 2)
+        if len(parts) != 3:
+            return None
+        session_id, turn, hex_part = parts
+        if not turn.isdigit() or len(hex_part) != 6:
+            return None
+
+        key = f"session:{session_id}:messages"
+        raw = await self._client.lrange(key, 0, -1)
+        for item in raw:
+            decoded = item.decode("utf-8") if isinstance(item, bytes) else item
+            try:
+                entry = json.loads(decoded)
+                if entry.get("msg_id") == msg_id:
+                    return entry
+            except (json.JSONDecodeError, KeyError):
+                continue
+        return None
+
     async def clear(self, session_id: str) -> None:
         """清除指定会话的所有消息。"""
         key = f"session:{session_id}:messages"
