@@ -120,16 +120,16 @@ uv run pytest tests/test_api_chat.py -x -v
 **测试策略:** 2 个测试文件，mock trace_store，测边界。
 
 **Acceptance criteria:**
-- [ ] `ecoagent/api/routes/trace.py` 创建，实现 `router = APIRouter(prefix="/trace")`：
+- [x] `ecoagent/api/routes/trace.py` 创建，实现 `router = APIRouter(prefix="/trace")`：
   - `GET /{thread_id}` — 从 trace_store 查找 → 找到返回 TraceResponse / 未找到 404
-- [ ] `ecoagent/api/routes/metrics.py` 创建，实现 `router = APIRouter(prefix="/metrics")`：
+- [x] `ecoagent/api/routes/metrics.py` 创建，实现 `router = APIRouter(prefix="/metrics")`：
   - `GET /` — 从 trace_store 聚合：total_calls, avg_latency_ms, p95_latency_ms, total_tokens, avg_tokens_per_call, worker_call_counts, error_count
   - 空 store → 全 0
   - 聚合时加锁 snapshot `list(store.values())` 避免迭代中变更
-- [ ] `tests/test_api_trace.py` 创建：
+- [x] `tests/test_api_trace.py` 创建：
   - `test_get_existing_trace_returns_200` — 存在 → 200 + 完整字段
   - `test_get_nonexistent_trace_returns_404` — 不存在 → 404
-- [ ] `tests/test_api_metrics.py` 创建：
+- [x] `tests/test_api_metrics.py` 创建：
   - `test_empty_store_returns_zeros` — 空 → 全 0
   - `test_store_with_data_returns_aggregated` — 有数据 → 正确聚合
 
