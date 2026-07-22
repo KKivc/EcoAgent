@@ -17,7 +17,7 @@ from ecoagent.api.deps import (
     get_settings,
     get_trace_store,
 )
-from ecoagent.api.schemas import ChatRequest, ChatResponse
+from ecoagent.api.schemas import ChatHistoryResponse, ChatRequest, ChatResponse, MessageItem
 
 logger = logging.getLogger(__name__)
 
@@ -108,3 +108,46 @@ async def chat_handler(
         if lock.locked():
             lock.release()
         _thread_locks.pop(thread_id, None)
+
+
+def _message_to_item(msg) -> MessageItem:
+    """将 LangChain 消息转换为 MessageItem。"""
+    role = getattr(msg, "type", "unknown")
+    content = getattr(msg, "content", "")
+    if isinstance(content, list):
+        content = " ".join(
+            c.get("text", "") if isinstance(c, dict) else str(c) for c in content
+        )
+    return MessageItem(role=role, content=str(content or ""))
+
+
+@router.get("/history/{thread_id}")
+async def chat_history_handler(
+    thread_id: str,
+    graph=Depends(get_graph),
+    trace_store=Depends(get_trace_store),
+) -> ChatHistoryResponse:
+    """获取指定 thread_id 的对话历史。
+
+    优先从 graph checkpoint 加载；
+    若无 checkpointer，回退到 trace_store 查询。
+    """
+    config = {"configurable": {"thread_id": thread_id}}
+
+    # ── 路径 1: graph checkpoint ──
+    try:
+        snapshot = await graph.aget_state(config)
+        raw_messages = snapshot.get("messages", [])
+        messages = [_message_to_item(m) for m in raw_messages]
+        return ChatHistoryResponse(thread_id=thread_id, messages=messages)
+    except (ValueError, AttributeError, NotImplementedError):
+        pass
+
+    # ── 路径 2: trace_store 回退 ──
+    trace = trace_store.get(thread_id)
+    if trace:
+        raw_messages = trace.get("result", {}).get("messages", [])
+        messages = [_message_to_item(m) for m in raw_messages]
+        return ChatHistoryResponse(thread_id=thread_id, messages=messages)
+
+    return ChatHistoryResponse(thread_id=thread_id, messages=[])

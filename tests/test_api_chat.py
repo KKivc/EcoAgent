@@ -114,3 +114,84 @@ class TestChatEndpoint:
         assert r2.status_code == 200
         assert r1.json()["thread_id"] == "t1"
         assert r2.json()["thread_id"] == "t2"
+
+
+class TestChatHistory:
+    """GET /api/chat/history/{thread_id} 端点测试。"""
+
+    def make_snapshot(self, messages: list | None = None):
+        """创建一个模拟的 StateSnapshot，使 .get(key) 行为与 LangGraph 一致。"""
+        from collections.abc import Mapping
+
+        values = {
+            "messages": messages or [],
+            "_final_response": "done",
+            "current_phase": "done",
+        }
+
+        class FakeSnapshot(Mapping):
+            def __init__(self, data):
+                self._data = data
+
+            def __getitem__(self, key):
+                return self._data[key]
+
+            def __iter__(self):
+                return iter(self._data)
+
+            def __len__(self):
+                return len(self._data)
+
+        return FakeSnapshot(values)
+
+    def test_existing_thread_returns_messages(self, mock_deps):
+        """已有 thread_id → 200 + messages 列表。"""
+        from langchain_core.messages import HumanMessage, AIMessage
+
+        messages = [
+            HumanMessage(content="你好"),
+            AIMessage(content="你好！请问有什么可以帮您的？"),
+        ]
+        snapshot = self.make_snapshot(messages)
+        mock_deps["mock_graph"].aget_state = AsyncMock(return_value=snapshot)
+
+        with TestClient(app) as client:
+            resp = client.get("/api/chat/history/test-thread-1")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["thread_id"] == "test-thread-1"
+        assert len(body["messages"]) == 2
+        assert body["messages"][0]["role"] == "human"
+        assert body["messages"][0]["content"] == "你好"
+        assert body["messages"][1]["role"] == "ai"
+        assert body["messages"][1]["content"] == "你好！请问有什么可以帮您的？"
+
+    def test_nonexistent_thread_returns_empty(self, mock_deps):
+        """不存在 thread_id → 200 + 空 messages 列表。"""
+        mock_deps["mock_graph"].aget_state = AsyncMock(side_effect=ValueError("not found"))
+
+        with TestClient(app) as client:
+            resp = client.get("/api/chat/history/ghost-thread")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["thread_id"] == "ghost-thread"
+        assert body["messages"] == []
+
+    def test_no_checkpointer_fallback_to_trace_store(self, mock_deps):
+        """graph 无 aget_state 时回退到 trace_store。"""
+        mock_deps["trace_store"]["trace-test-1"] = {
+            "result": {
+                "_final_response": "fallback reply",
+                "messages": [],
+            },
+        }
+        # aget_state 抛出 AttributeError → 回退路径
+        mock_deps["mock_graph"].aget_state = AsyncMock(side_effect=AttributeError("no checkpointer"))
+
+        with TestClient(app) as client:
+            resp = client.get("/api/chat/history/trace-test-1")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["thread_id"] == "trace-test-1"
+        # 回退路径返回空列表（trace_store 只有 result 没有 messages 内容）
+        assert body["messages"] == []
