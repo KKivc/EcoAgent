@@ -1,0 +1,140 @@
+"""MemoryPlugin — 将 ShortTermMemory/LongTermMemory 注入 Agent 执行流。
+
+本模块提供 ``AgentMemoryPlugin``，作为记忆层与 Agent 之间的适配器。
+所有方法均带异常保护：任何异常 → log warning + 返回 None/空列表，不阻塞主流程。
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from ecoagent.config import Config
+
+logger = logging.getLogger(__name__)
+
+
+class AgentMemoryPlugin:
+    """记忆插件 — 封装短期/长期记忆，为 Agent 提供用户画像和事实注入。
+
+    用法::
+
+        plugin = AgentMemoryPlugin(config)
+        profile = await plugin.inject_user_profile(user_id=1)
+        facts = await plugin.inject_facts(user_id=1, query="售后")
+        await plugin.save_exchange(thread_id, "用户消息", "助手回复")
+        history = await plugin.get_history(thread_id)
+    """
+
+    def __init__(self, config: Config) -> None:
+        """初始化记忆插件。
+
+        Args:
+            config: EcoAgent 全局配置。用于创建数据库引擎和 ChromaDB 客户端。
+        """
+        from ecoagent.infra.memory import LongTermMemory, ShortTermMemory
+
+        # ShortTermMemory: 总是可用，自动降级到 fakeredis
+        self.stm = ShortTermMemory()
+
+        # LongTermMemory: 可选，初始化失败时设为 None
+        self.ltm: Any = None  # Any = LongTermMemory | None (avoid import-only typing)
+        try:
+            engine = create_async_engine(config.database_url)
+            session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+            import chromadb
+
+            chroma_client = chromadb.PersistentClient(path=config.chroma_path)
+            collection = chroma_client.get_or_create_collection(
+                "ecoagent_facts",
+                metadata={"hnsw:space": "cosine"},
+            )
+
+            self.ltm = LongTermMemory(
+                session_factory=session_factory,
+                chroma_collection=collection,
+            )
+        except Exception:
+            logger.warning("LongTermMemory init failed — running without long-term memory", exc_info=True)
+
+    # ── 用户画像注入 ──────────────────────────────────
+
+    async def inject_user_profile(self, user_id: int) -> str | None:
+        """从长期记忆加载用户画像并格式化为提示文本。
+
+        Args:
+            user_id: 用户 ID。
+
+        Returns:
+            ``"用户信息：{name}，等级：{level}"`` 格式的字符串，
+            或 ``None``（用户不存在 / LTM 不可用 / 异常）。
+        """
+        if self.ltm is None:
+            return None
+        try:
+            profile = await self.ltm.get_user_profile(user_id)
+            if profile is None:
+                return None
+            return f"用户信息：{profile.get('name', '')}，等级：{profile.get('level', '')}"
+        except Exception:
+            logger.warning("inject_user_profile failed for user %s", user_id, exc_info=True)
+            return None
+
+    # ── 事实搜索注入 ──────────────────────────────────
+
+    async def inject_facts(self, user_id: int, query: str) -> list[str]:
+        """从长期记忆搜索用户相关事实。
+
+        Args:
+            user_id: 用户 ID（用于筛选）。
+            query: 查询文本。
+
+        Returns:
+            事实内容列表，或空列表（无结果 / LTM 不可用 / 异常）。
+        """
+        if self.ltm is None:
+            return []
+        try:
+            raw_facts = await self.ltm.search_facts(user_id, query)
+            return [f["content"] for f in raw_facts]
+        except Exception:
+            logger.warning("inject_facts failed for user %s", user_id, exc_info=True)
+            return []
+
+    # ── 对话保存 ──────────────────────────────────────
+
+    async def save_exchange(self, thread_id: str, user_msg: str, assistant_msg: str) -> None:
+        """保存一次对话到短期记忆。
+
+        Args:
+            thread_id: 会话 ID。
+            user_msg: 用户消息。
+            assistant_msg: 助手回复。
+        """
+        try:
+            await self.stm.append(thread_id, "user", user_msg)
+            await self.stm.append(thread_id, "assistant", assistant_msg)
+        except Exception:
+            logger.warning("save_exchange failed for thread %s", thread_id, exc_info=True)
+
+    # ── 历史读取 ──────────────────────────────────────
+
+    async def get_history(self, thread_id: str, limit: int = 10) -> list[dict[str, str]]:
+        """从短期记忆读取最近对话历史。
+
+        Args:
+            thread_id: 会话 ID。
+            limit: 返回最近 N 条消息，默认 10。
+
+        Returns:
+            ``[{"role": ..., "content": ...}, ...]`` 格式的列表，
+            或空列表（异常时）。
+        """
+        try:
+            return await self.stm.get_history(thread_id, limit=limit)
+        except Exception:
+            logger.warning("get_history failed for thread %s", thread_id, exc_info=True)
+            return []
