@@ -225,9 +225,9 @@ uv run pytest tests/test_api_chat.py -x -v
 
 ### Checkpoint: After Tasks 4.1–4.5 (API 层完成)
 - [x] `uv run pytest tests/test_api_*.py tests/test_memory_integration.py -x -v` 全部通过
-- [ ] `uv run uvicorn ecoagent.api.main:app` 启动正常（不报错）
-- [ ] `curl http://localhost:8000/health` 返回 `{"status": "ok"}`
-- [ ] `curl -X POST http://localhost:8000/api/chat -H "Content-Type: application/json" -d '{"message":"你好"}'` 返回回复
+- [x] `uv run uvicorn ecoagent.api.main:app` 启动正常（不报错）
+- [x] `curl http://localhost:8000/api/health` 返回 `{"status": "ok"}`
+- [x] `curl -X POST http://localhost:8000/api/chat -H "Content-Type: application/json" -d '{"message":"你好"}'` 返回回复
 
 ---
 
