@@ -195,24 +195,24 @@ uv run pytest tests/test_api_kb.py -x -v
 **测试策略:** 2 个测试文件 — RuntimeSettings 单元测试 + API 端点测试。
 
 **Acceptance criteria:**
-- [x] `ecoagent/infra/settings.py` 创建，实现 `RuntimeSettings` 类：
+- [ ] `ecoagent/infra/settings.py` 创建，实现 `RuntimeSettings` 类：
   - `_overrides: dict[str, str]` 覆盖层
   - `get(key)` → `overrides.get(key) or os.getenv(key, default)`
   - `set(key, value)` → 校验白名单 + 值范围 → 写入 overrides
   - `ALLOWLIST = {"llm_model", "llm_temperature", "top_k", "retrieval_mode"}`
   - `SENSITIVE_PATTERNS = ["KEY", "PASSWORD", "SECRET", "TOKEN", "URI"]`
   - `get_all()` → 返回所有可配置项（非敏感）
-- [x] `ecoagent/api/routes/settings.py` 创建，实现 `router = APIRouter(prefix="/settings")`：
+- [ ] `ecoagent/api/routes/settings.py` 创建，实现 `router = APIRouter(prefix="/settings")`：
   - `GET /` — `settings.get_all()` → 200 + SettingsResponse
   - `PUT /` — 接受 SettingsUpdateRequest:
     - 遍历更新字段，敏感字段跳过 → 返回 `updated_fields` + `rejected_fields`
-- [x] `tests/test_settings.py` 创建（单元测试）：
+- [ ] `tests/test_settings.py` 创建（单元测试）：
   - `test_get_returns_override_over_env` — 覆盖层优先于环境变量
   - `test_set_allowlisted_key` — 白名单字段可写入
   - `test_set_rejected_key_raises` — 敏感字段拒绝
   - `test_set_invalid_temperature_raises` — temperature > 1.0 拒绝
   - `test_get_all_omits_sensitive` — get_all() 不暴露敏感字段
-- [x] `tests/test_api_settings.py` 创建：
+- [ ] `tests/test_api_settings.py` 创建：
   - `test_get_settings_returns_200` — 正常读取
   - `test_update_settings_returns_200` — 正常更新
   - `test_update_sensitive_field_returns_400` — 敏感字段拒绝
