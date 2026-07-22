@@ -64,7 +64,7 @@ def create_tool_registry(session: AsyncSession) -> Any:
     try:
         from ecoagent.tools.registry import ToolRegistry  # type: ignore[import-untyped]
 
-        return ToolRegistry(session=session)
-    except ImportError:
-        logger.warning("ToolRegistry not available yet (Task 4.2+), returning empty registry")
+        return ToolRegistry()
+    except (ImportError, TypeError):
+        logger.warning("ToolRegistry not ready yet, returning empty registry")
         return {}
