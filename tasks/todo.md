@@ -266,19 +266,19 @@ L3: ChromaDB + SQLite FTS5 — 蒸馏长期记忆：用户画像 + 跨会话知�
 **Description:** 在现有 ShortTermMemory 基础上，每条消息分配 `msg_id` 和 `timestamp`，建立 `msg_id → content` 的正向索引和 `msg_id → chunk_id` 的反向索引（供 L3 原文回跳）。不引入新依赖。
 
 **Acceptance criteria:**
-- [ ] `ecoagent/infra/memory.py` — `ShortTermMemory` 增强：
-  - `append()` 改为 `append(session_id, role, content) → str`（返回 msg_id）
-  - msg_id 格式: `{session_id}_{turn}_{uuid4().hex[:6]}`
-  - 消息存储结构: `{"msg_id": ..., "role": ..., "content": ..., "timestamp": ...}`
-  - 新增 `get_message(msg_id) → dict | None` — 按 msg_id 取单条原文
-  - 新增 `add_tag(msg_id, tag: str, value: str)` — 给消息打标签（L3 用：给 chunk_id 打 tag="chunk_ref"）
-  - 新增 `get_tag(msg_id, tag: str) → str | None` — 取标签值
-  - tag 存储在 Redis hash `session:{session_id}:tags`
-  - 向后兼容：现有 `append(session_id, role, content) → None` 改为 `→ str`，测试适配
-- [ ] `msg_id` 分配在 `AgentMemoryPlugin.save_exchange()` 中做
-- [ ] **不**改 Redis 依赖，fakeredis 测试继续可用
-- [ ] 现有 `tests/test_memory.py` 全部通过（适配返回 str）
-- [ ] `tests/test_memory_integration.py` 全部通过
+- [x] `ecoagent/infra/memory.py` — `ShortTermMemory` 增强：
+  - [x] `append()` 改为 `append(session_id, role, content) → str`（返回 msg_id）
+  - [x] msg_id 格式: `{session_id}_{turn}_{uuid4().hex[:6]}`
+  - [x] 消息存储结构: `{"msg_id": ..., "role": ..., "content": ..., "timestamp": ...}`
+  - [x] 新增 `get_message(msg_id) → dict | None` — 按 msg_id 取单条原文
+  - [x] 新增 `add_tag(msg_id, tag: str, value: str)` — 给消息打标签（L3 用：给 chunk_id 打 tag="chunk_ref"）
+  - [x] 新增 `get_tag(msg_id, tag: str) → str | None` — 取标签值
+  - [x] tag 存储在 Redis hash `session:{session_id}:tags`
+  - [x] 向后兼容：现有 `append(session_id, role, content) → None` 改为 `→ str`，测试适配
+- [x] `msg_id` 分配在 `AgentMemoryPlugin.save_exchange()` 中做
+- [x] **不**改 Redis 依赖，fakeredis 测试继续可用
+- [x] 现有 `tests/test_memory.py` 全部通过（适配返回 str）
+- [x] `tests/test_memory_integration.py` 全部通过
 
 **Verification:**
 ```bash
