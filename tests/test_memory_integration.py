@@ -191,3 +191,75 @@ class TestMemoryPluginExchange:
         assert hist_a[0]["content"] == "A说"
         assert len(hist_b) == 2
         assert hist_b[0]["content"] == "B说"
+
+
+# ── 异常安全：全部方法降级 ─────────────────────────
+
+
+class TestMemoryPluginExceptionSafety:
+    """AgentMemoryPlugin — 所有方法异常保护。"""
+
+    @pytest.mark.asyncio
+    async def test_save_exchange_exception_graceful(self):
+        """save_exchange 内部异常 → 不传播异常。"""
+        from ecoagent.agent.memory_integration import AgentMemoryPlugin
+
+        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        mock_stm = AsyncMock()
+        mock_stm.append.side_effect = RuntimeError("Redis unavailable")
+        plugin.stm = mock_stm
+
+        # 不应抛出异常
+        await plugin.save_exchange("t", "你好", "回复")
+
+        assert mock_stm.append.call_count >= 1
+
+    @pytest.mark.asyncio
+    async def test_get_history_exception_returns_empty(self):
+        """get_history 内部异常 → 返回空列表。"""
+        from ecoagent.agent.memory_integration import AgentMemoryPlugin
+
+        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        mock_stm = AsyncMock()
+        mock_stm.get_history.side_effect = RuntimeError("Redis gone")
+        plugin.stm = mock_stm
+
+        result = await plugin.get_history("t")
+
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_all_methods_graceful_on_failure(self):
+        """所有 5 个方法在异常下均返回 None/[]/不抛异常。"""
+        from ecoagent.agent.memory_integration import AgentMemoryPlugin
+
+        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        # 让所有底层都抛异常
+        mock_stm = AsyncMock()
+        mock_stm.append.side_effect = RuntimeError("stm fail")
+        mock_stm.get_history.side_effect = RuntimeError("stm fail")
+        plugin.stm = mock_stm
+
+        mock_ltm = AsyncMock()
+        mock_ltm.get_user_profile.side_effect = RuntimeError("ltm fail")
+        mock_ltm.search_facts.side_effect = RuntimeError("ltm fail")
+        plugin.ltm = mock_ltm
+
+        # 全部不应传播异常
+        profile = await plugin.inject_user_profile(1)
+        facts = await plugin.inject_facts(1, "query")
+
+        # None 或 [] 表示降级成功
+        assert profile is None
+        assert facts == []
+
+        # save/get 不应抛出
+        await plugin.save_exchange("t", "你好", "回复")
+        history = await plugin.get_history("t")
+        assert history == []
+
+        # 验证所有底层方法都被调用（异常已捕获）
+        mock_ltm.get_user_profile.assert_awaited_once()
+        mock_ltm.search_facts.assert_awaited_once()
+        assert mock_stm.append.call_count >= 1
+        mock_stm.get_history.assert_awaited_once()
