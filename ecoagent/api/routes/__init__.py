@@ -12,13 +12,11 @@ router = APIRouter()
 # ── 子路由 ──
 from ecoagent.api.routes.chat import router as chat_router
 from ecoagent.api.routes.kb import router as kb_router
-from ecoagent.api.routes.settings import router as settings_router
 from ecoagent.api.routes.trace import router as trace_router
 from ecoagent.api.routes.metrics import router as metrics_router
 
 router.include_router(chat_router)
 router.include_router(kb_router)
-router.include_router(settings_router)
 router.include_router(trace_router)
 router.include_router(metrics_router)
 
