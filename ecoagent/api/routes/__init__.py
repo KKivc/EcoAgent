@@ -11,8 +11,10 @@ router = APIRouter()
 
 # ── 子路由 ──
 from ecoagent.api.routes.chat import router as chat_router
+from ecoagent.api.routes.trace import router as trace_router
 
 router.include_router(chat_router)
+router.include_router(trace_router)
 
 
 @router.get("/health")

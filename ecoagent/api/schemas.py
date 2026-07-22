@@ -19,13 +19,6 @@ class ChatResponse(BaseModel):
     thread_id: str
 
 
-class ErrorResponse(BaseModel):
-    """标准错误响应。"""
-
-    detail: str
-    code: str = "UNKNOWN"
-
-
 class MessageItem(BaseModel):
     """单条对话消息。"""
 
@@ -38,3 +31,23 @@ class ChatHistoryResponse(BaseModel):
 
     thread_id: str
     messages: list[MessageItem]
+
+
+class TraceResponse(BaseModel):
+    """Trace 详情响应。"""
+
+    thread_id: str
+    result: dict
+    config: dict | None = None
+
+
+class MetricsResponse(BaseModel):
+    """Metrics 聚合响应。"""
+
+    total_calls: int = 0
+    avg_latency_ms: float = 0.0
+    p95_latency_ms: float = 0.0
+    total_tokens: int = 0
+    avg_tokens_per_call: float = 0.0
+    worker_call_counts: dict[str, int] = {}
+    error_count: int = 0
