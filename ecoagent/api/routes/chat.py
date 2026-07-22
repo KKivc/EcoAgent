@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from ecoagent.api.deps import (
     create_tool_registry,
@@ -25,6 +26,12 @@ router = APIRouter(prefix="/chat")
 
 # ── 并发锁：同 thread_id 的串行化，防止 graph 状态竞争 ──
 _thread_locks: dict[str, asyncio.Lock] = {}
+"""并发锁：同 thread_id 的请求串行化。
+
+注意：asyncio.Lock 仅在同一事件循环内生效。
+多 uvicorn worker（--workers N）部署时各 worker 有独立字典，无法跨进程互斥。
+生产环境需改用 Redis 等外部锁。
+"""
 _CHAT_TIMEOUT = 60  # graph.ainvoke 超时秒数
 _LOCK_ACQUIRE_TIMEOUT = 60  # 等待锁的超时秒数
 
@@ -43,6 +50,10 @@ async def chat_handler(
     同一 thread_id 的请求串行执行（asyncio.Lock），
     graph.ainvoke 超时 60s → 504。
     """
+    # ── graph 就绪检查 ──
+    if graph is None:
+        raise HTTPException(status_code=503, detail="Supervisor graph is not initialized")
+
     # ── thread_id ──
     thread_id = request.thread_id or uuid4().hex[:12]
 
@@ -83,6 +94,7 @@ async def chat_handler(
         }
 
         # ── Invoke graph（带超时）──
+        _start_time = time.monotonic()
         try:
             result = await asyncio.wait_for(
                 graph.ainvoke(init_state, config),
@@ -95,10 +107,14 @@ async def chat_handler(
         final_response = result.get("_final_response", "")
         messages = result.get("messages", [])
 
-        # ── Save trace ──
+        # ── Save trace（含 AIMessage 以支持 history 回退路径）──
+        trace_messages = list(messages)
+        if final_response:
+            trace_messages.append(AIMessage(content=final_response))
         trace_store[thread_id] = {
-            "result": result,
+            "result": {**result, "messages": trace_messages},
             "config": config,
+            "latency_ms": (time.monotonic() - _start_time) * 1000,
         }
 
         return ChatResponse(response=final_response, thread_id=thread_id)
@@ -115,9 +131,23 @@ def _message_to_item(msg) -> MessageItem:
     role = getattr(msg, "type", "unknown")
     content = getattr(msg, "content", "")
     if isinstance(content, list):
-        content = " ".join(
-            c.get("text", "") if isinstance(c, dict) else str(c) for c in content
-        )
+        parts = []
+        for c in content:
+            if isinstance(c, dict):
+                ctype = c.get("type", "unknown")
+                if ctype == "text":
+                    parts.append(c.get("text", ""))
+                elif ctype == "image_url":
+                    parts.append("[图片]")
+                elif ctype == "tool_use":
+                    parts.append("[工具调用]")
+                elif ctype == "tool_result":
+                    parts.append("[工具结果]")
+                else:
+                    parts.append(f"[{ctype}]")
+            else:
+                parts.append(str(c))
+        content = " ".join(parts)
     return MessageItem(role=role, content=str(content or ""))
 
 
@@ -132,6 +162,9 @@ async def chat_history_handler(
     优先从 graph checkpoint 加载；
     若无 checkpointer，回退到 trace_store 查询。
     """
+    if graph is None:
+        raise HTTPException(status_code=503, detail="Supervisor graph is not initialized")
+
     config = {"configurable": {"thread_id": thread_id}}
 
     # ── 路径 1: graph checkpoint ──
