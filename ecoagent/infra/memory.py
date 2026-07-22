@@ -142,6 +142,71 @@ class ShortTermMemory:
                 continue
         return None
 
+    @staticmethod
+    def _parse_msg_id(msg_id: str) -> str | None:
+        """从 msg_id 提取 session_id。
+
+        msg_id 格式: ``{session_id}_{turn}_{hex}``
+        """
+        parts = msg_id.rsplit("_", 2)
+        if len(parts) != 3:
+            return None
+        if not parts[1].isdigit() or len(parts[2]) != 6:
+            return None
+        return parts[0]
+
+    async def add_tag(self, msg_id: str, tag: str, value: str) -> None:
+        """给消息打标签。
+
+        标签存储在 Redis hash ``session:{session_id}:tags`` 中，
+        以 msg_id 为 key 的 JSON 对象。
+
+        Args:
+            msg_id: 消息 ID
+            tag: 标签名（如 ``"chunk_ref"``）
+            value: 标签值（如 ``"chunk_001"``）
+        """
+        session_id = self._parse_msg_id(msg_id)
+        if session_id is None:
+            return
+        key = f"session:{session_id}:tags"
+        # 读取现有该 msg_id 的标签 JSON，合并后写回
+        raw = await self._client.hget(key, msg_id)
+        if raw:
+            raw_str = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+            try:
+                tags = json.loads(raw_str)
+            except (json.JSONDecodeError, TypeError):
+                tags = {}
+        else:
+            tags = {}
+        tags[tag] = value
+        await self._client.hset(key, msg_id, json.dumps(tags, ensure_ascii=False))
+
+    async def get_tag(self, msg_id: str, tag: str) -> str | None:
+        """取消息的标签值。
+
+        Args:
+            msg_id: 消息 ID
+            tag: 标签名
+
+        Returns:
+            标签值，或 None（标签不存在 / msg_id 无效）
+        """
+        session_id = self._parse_msg_id(msg_id)
+        if session_id is None:
+            return None
+        key = f"session:{session_id}:tags"
+        raw = await self._client.hget(key, msg_id)
+        if raw is None:
+            return None
+        raw_str = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        try:
+            tags = json.loads(raw_str)
+            return tags.get(tag)
+        except (json.JSONDecodeError, TypeError):
+            return None
+
     async def clear(self, session_id: str) -> None:
         """清除指定会话的所有消息。"""
         key = f"session:{session_id}:messages"

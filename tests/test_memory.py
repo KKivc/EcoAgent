@@ -231,6 +231,57 @@ class TestShortTermMemory:
         result = await mem.get_message("ghost_1_abc123")
         assert result is None
 
+    # ── 4.6.1 增强: add_tag / get_tag ───────────────────
+
+    @pytest.mark.asyncio
+    async def test_add_and_get_tag(self):
+        """add_tag 后 get_tag 返回对应值"""
+        from ecoagent.infra.memory import ShortTermMemory
+        from fakeredis import FakeAsyncRedis
+
+        mem = ShortTermMemory(client=FakeAsyncRedis())
+        mid = await mem.append("s_tag", "user", "带标签")
+        await mem.add_tag(mid, "chunk_ref", "chunk_001")
+        val = await mem.get_tag(mid, "chunk_ref")
+        assert val == "chunk_001"
+
+    @pytest.mark.asyncio
+    async def test_get_tag_nonexistent(self):
+        """未打标签的 msg_id 返回 None"""
+        from ecoagent.infra.memory import ShortTermMemory
+        from fakeredis import FakeAsyncRedis
+
+        mem = ShortTermMemory(client=FakeAsyncRedis())
+        mid = await mem.append("s_tag2", "user", "无标签")
+        val = await mem.get_tag(mid, "chunk_ref")
+        assert val is None
+
+    @pytest.mark.asyncio
+    async def test_get_tag_wrong_name(self):
+        """标签名不匹配返回 None"""
+        from ecoagent.infra.memory import ShortTermMemory
+        from fakeredis import FakeAsyncRedis
+
+        mem = ShortTermMemory(client=FakeAsyncRedis())
+        mid = await mem.append("s_tag3", "user", "多标签")
+        await mem.add_tag(mid, "chunk_ref", "chunk_002")
+        val = await mem.get_tag(mid, "another_tag")
+        assert val is None
+
+    @pytest.mark.asyncio
+    async def test_tag_isolation_between_sessions(self):
+        """不同 session 的标签互不干扰"""
+        from ecoagent.infra.memory import ShortTermMemory
+        from fakeredis import FakeAsyncRedis
+
+        mem = ShortTermMemory(client=FakeAsyncRedis())
+        mid_a = await mem.append("s_ta", "user", "A")
+        mid_b = await mem.append("s_tb", "user", "B")
+        await mem.add_tag(mid_a, "chunk_ref", "chunk_a")
+        await mem.add_tag(mid_b, "chunk_ref", "chunk_b")
+        assert await mem.get_tag(mid_a, "chunk_ref") == "chunk_a"
+        assert await mem.get_tag(mid_b, "chunk_ref") == "chunk_b"
+
 
 # ═══════════════════════════════════════════════════════════
 # LongTermMemory 测试
