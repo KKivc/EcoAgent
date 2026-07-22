@@ -1,7 +1,7 @@
 # EcoAgent Master Spec
 
 > 整合版。涵盖全部 9 份 sub-spec (S00-S08)，标记已有代码实现状态。
-> 最后更新: 2026-07-21
+> 最后更新: 2026-07-22
 
 ---
 
@@ -77,7 +77,8 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 | **种子数据** | ecoagent/data/seed.py + ecoagent/seed.py | CLI 入口 + fallback 数据 |
 | **LLM 抽象层** | ecoagent/infra/llm.py | Async LLMClient + OpenAIClient + chat/chat_stream/chat_with_tools |
 | **Trace 系统** | ecoagent/infra/trace.py | TraceStep / AgentTrace / TraceCollector |
-| **Memory Manager** | ecoagent/infra/memory.py | ShortTermMemory (Redis/fakeredis) + LongTermMemory (ChromaDB) |
+| **Memory Manager** | ecoagent/infra/memory.py | ShortTermMemory (Redis/fakeredis) + LongTermMemory (ChromaDB) — L1+L3 底层存储 |
+| **MemoryPlugin** | ecoagent/agent/memory_integration.py | AgentMemoryPlugin（**中间件式**，Plan-04 过渡实现 → 未来被 Plan-05 三层架构替代） |
 | **Prompt Manager** | ecoagent/infra/prompt_manager.py | load(name) 加载 prompts/*.md |
 | **Agent 引擎** | ecoagent/agent/__init__.py | **Supervisor-Worker 多 Agent 架构** — Supervisor 路由 (product/order/policy/mixed/general) → ProductAgent/OrderAgent/PolicyAgent → Synthesize |
 | **Tool 接口** | ecoagent/tools/base.py | BaseTool / ToolSpec |
@@ -105,15 +106,131 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 
 ### ⬜ 未实现模块（按优先级）
 
-| 模块 | 文件/说明 | 前置 |
+| 模块 | 文件/说明 | 前置 | Plan |
+|---|---|---|---|
+| **FastAPI 后端** | ecoagent/api/main.py + schemas.py + routes | ✅ 已完成 | Plan-04 ✅ |
+| **Memory 集成(初始)** | AgentMemoryPlugin | ✅ 已完成(middleware 版) | 4.5 ✅ |
+| **Chat UI** | ui/Home.py + Live Dissect | API | 4.6-4.7 |
+| **Trace Dashboard** | ui/pages/01_Trace_Dashboard.py | API + Trace | 4.7 |
+| **KB UI** | ui/pages/03_Knowledge_Base.py | KBRAG + API | 4.8 |
+| **L1 会话快存增强** | msg_id 索引 + tag 系统 | Memory | 5.1 |
+| **L2 工作区** | WorkingMemory 嵌入 State | Agent | 5.2 |
+| **L3 蒸馏管道** | 切块→LLM提取→双路入库 | L1 | 5.3 |
+| **L3 Hybrid Retriever** | Dense+BM25 RRF + 原文回跳 | L3 | 5.4 |
+| **Agent 内嵌** | 中间件→State+Tool | L1+L2+L3 | 5.5 |
+
+---
+
+## 三层记忆架构（Plan-05）
+
+### 概览
+
+```
+                          ┌─────────────────────────────────────┐
+                          │          LangGraph Agent             │
+                          │  ┌───────────────────────────────┐  │
+                          │  │  L2 WorkingMemory (State)     │  │
+                          │  │  ┌─────────┐ ┌────────────┐  │  │
+                          │  │  │ intent  │ │ entities   │  │  │
+                          │  │  ├─────────┤ ├────────────┤  │  │
+                          │  │  │execution│ │reasoning   │  │  │
+                          │  │  │         │ │_trail      │  │  │
+                          │  │  └─────────┘ └────────────┘  │  │
+                          │  └───────────────────────────────┘  │
+                          │                                     │
+                          │  Memory Tool (L1+L3 读取接口)      │
+                          └──────────┬──────────────────────────┘
+                                     │
+              ┌──────────────────────┼──────────────────────┐
+              │                      │                      │
+              ▼                      ▼                      ▼
+     ┌────────────────┐  ┌──────────────────┐  ┌──────────────────────┐
+     │ L1 Redis       │  │ L3 ChromaDB      │  │ L3 SQLite FTS5      │
+     │ 会话原文快存    │  │ 蒸馏知识向量     │  │ BM25 倒排索引       │
+     │                │  │ (dense)          │  │                      │
+     │ msg_id→content │  │ fact/summary/    │  │ doc_id→content      │
+     │ msg_id→chunk   │  │ preference       │  │ source_msg_id       │
+     │ FIFO 20 轮     │  │ (vector)         │  │ (token)             │
+     └────────────────┘  └──────────────────┘  └──────────────────────┘
+                              │                        │
+                              └────── RRF 融合 ────────┘
+                                          │
+                                    MemoryHit
+                                   (含 source_msg_id)
+                                          │
+                                    L1 get_message(msg_id)
+                                          │
+                                    ◀── 原文回跳 ──▶
+```
+
+### L1 — Redis 会话原文快存
+
+| 角色 | 实现 | 数据 |
 |---|---|---|
-| **FastAPI 后端** | ecoagent/api/main.py + schemas.py + routes | Agent + RAG |
-| **Memory 集成** | Memory → Agent 注入 | Memory + Agent |
-| **Chat UI** | ui/Home.py + Live Dissect | API |
-| **Trace Dashboard** | ui/pages/01_Trace_Dashboard.py | API + Trace |
-| **KB UI** | ui/pages/03_Knowledge_Base.py | KBRAG + API |
-| **Settings** | ui/pages/04_Settings.py | Config |
-| **文档** | ADR / README / Demo GIF | 全部完成 |
+| 存储引擎 | Redis (list) | `session:{thread_id}:messages` |
+| FIFO 上限 | 20 轮 | `ltrim` 保持最近 20 条 |
+| 消息结构 | hash | `{msg_id, role, content, timestamp}` |
+| 索引 | Redis hash | `msg_id → content` 正向查找 |
+| 标签 | Redis hash | `session:{thread_id}:tags` → `msg_id → chunk_id` 反向索引 |
+| 生命周期 | TTL 过期 | 几小时~几天（可配置） |
+
+### L2 — LangGraph State 工作区
+
+| 区块 | 数据结构 | 写入者 | 读取者 |
+|---|---|---|---|
+| `intent` | `{label, query, confidence, resolved_at}` | routing node | synthesize, 下轮 routing |
+| `entities` | `dict[str, {value, category, source, confidence}]` | routing, entity_extractor | worker, tool |
+| `execution` | `{phase, current_worker, errors, progress}` | 各 node | should_continue, synthesize |
+| `reasoning_trail` | `list[{type, desc, input, output, latency}]` | 各 node | Trace API, Live Dissect |
+
+生命周期：session 开始创建 → session 结束丢弃。不落盘，LangGraph Checkpoint 自动备份。
+
+### L3 — 蒸馏长期记忆
+
+| 组件 | 检索方式 | 数据源 | 写入者 |
+|---|---|---|---|
+| ChromaDB | 向量 (dense) | LLM 蒸馏摘要/事实/偏好 | `SessionDistiller` |
+| SQLite FTS5 | BM25 (稀疏) | 同上 | `BM25Index` |
+| HybridRetriever | RRF 融合 | 双路 → 排序 | 只读 |
+
+**蒸馏流程：**
+```
+L1 原始对话
+  → 按 turn 切块
+  → LLM 提取 {facts, preferences, summary, questions}
+  → ChromaDB.add(documents=[提取结果], metadatas=[{type, source_msg_id, thread_id}])
+  → BM25Index.add(documents=[提取结果])
+```
+
+**检索流程：**
+```
+用户 query
+  → ChromaDB.query(query_texts=[query])  →  dense 结果集
+  → BM25Index.search(query)              →  BM25 结果集
+  → RRF(rank_dense, rank_bm25)           →  融合排序
+  → 返回 MemoryHit[] → 携带 source_msg_id
+  → L1.get_message(source_msg_id)       →  原文回跳
+```
+
+### 迁移路径
+
+```
+当前 (Plan-04):
+  API → AgentMemoryPlugin(middleware) → Graph.invoke()
+
+Step 1 (5.1):
+  L1 增强 msg_id
+
+Step 2 (5.2):  
+  L2 WorkingMemory 嵌入 State
+
+Step 3 (5.3-5.4):
+  L3 蒸馏管道 + Hybrid Retriever
+
+最终 (5.5):
+  API → Graph.invoke(Agent 内嵌 Memory Tool + WorkingMemory)
+  AgentMemoryPlugin 删除
+```
 
 ---
 
@@ -127,11 +244,10 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 │  │ +Live    │ │ Dashboard   │ │ Dashboard     │                │
 │  │ Dissect  │ │             │ │ (统计指标)     │                │
 │  └────┬─────┘ └─────────────┘ └───────────────┘                │
-│  ┌──────────┐ ┌─────────────┐                                   │
-│  │ Know-    │ │ Settings    │                                   │
-│  │ ledge    │ │             │                                   │
-│  │ Base     │ │             │                                   │
-│  └──────────┘ └─────────────┘                                   │
+│  ┌─────────────┐                                                │
+│  │ Knowledge   │                                                │
+│  │ Base        │                                                │
+│  └─────────────┘                                                │
 └──────────────────┬──────────────────────────────────────────────┘
                    │ HTTP (REST)
 ┌──────────────────▼──────────────────────────────────────────────┐
@@ -140,7 +256,7 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 │  GET  /api/trace/{id}  ← Trace 详情                              │
 │  GET  /api/metrics   ← 基础统计                                    │
 │  POST /api/kb/upload   ← 文档上传                                │
-│  GET  /api/settings    ← 配置                                    │
+
 └──────────────────┬──────────────────────────────────────────────┘
                    │
 ┌──────────────────▼──────────────────────────────────────────────┐
@@ -362,7 +478,6 @@ E:\EcoAgent\
 │   │   ├── trace_routes.py      # ⬜ Trace API
 │   │   ├── metrics_routes.py    # ⬜ 基础统计 API（调用次数/耗时/Tokens）
 │   │   ├── kb_routes.py         # ⬜ 知识库 API
-│   │   └── settings_routes.py   # ⬜ 配置 API
 │   │
 │   ├── tools/                   # ✅ 全部完成
 │   │   ├── __init__.py
@@ -408,8 +523,7 @@ E:\EcoAgent\
 │   ├── Home.py
 │   └── pages/
 │       ├── 01_Trace_Dashboard.py
-│       ├── 03_Knowledge_Base.py
-│       └── 04_Settings.py
+│       └── 03_Knowledge_Base.py
 │
 ├── tests/                        # ✅ 22 个测试文件
 ├── docs/

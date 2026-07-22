@@ -19,7 +19,8 @@ class TestAgentMemoryPlugin:
         """有 user profile → 返回格式化文本。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         mock_ltm = AsyncMock()
         mock_ltm.get_user_profile.return_value = {"name": "测试用户", "level": "gold"}
         plugin.ltm = mock_ltm
@@ -34,7 +35,8 @@ class TestAgentMemoryPlugin:
         """无 user → 返回 None。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         mock_ltm = AsyncMock()
         mock_ltm.get_user_profile.return_value = None
         plugin.ltm = mock_ltm
@@ -48,7 +50,8 @@ class TestAgentMemoryPlugin:
         """LTM 不可用 → 返回 None。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         plugin.ltm = None  # 模拟 LTM 初始化失败
 
         result = await plugin.inject_user_profile(1)
@@ -60,7 +63,8 @@ class TestAgentMemoryPlugin:
         """get_user_profile 抛出异常 → 返回 None（不阻塞主流程）。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         mock_ltm = AsyncMock()
         mock_ltm.get_user_profile.side_effect = RuntimeError("DB down")
         plugin.ltm = mock_ltm
@@ -76,7 +80,8 @@ class TestAgentMemoryPlugin:
         """事实存在 → 返回内容列表。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         mock_ltm = AsyncMock()
         mock_ltm.search_facts.return_value = [
             {"content": "用户喜欢华为手机", "metadata": {}, "distance": 0.1},
@@ -94,7 +99,8 @@ class TestAgentMemoryPlugin:
         """无事实 → 返回空列表。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         mock_ltm = AsyncMock()
         mock_ltm.search_facts.return_value = []
         plugin.ltm = mock_ltm
@@ -108,7 +114,8 @@ class TestAgentMemoryPlugin:
         """LTM 不可用 → 返回空列表。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         plugin.ltm = None
 
         results = await plugin.inject_facts(1, "测试")
@@ -120,7 +127,8 @@ class TestAgentMemoryPlugin:
         """search_facts 抛出异常 → 返回空列表。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         mock_ltm = AsyncMock()
         mock_ltm.search_facts.side_effect = RuntimeError("ChromaDB error")
         plugin.ltm = mock_ltm
@@ -141,21 +149,24 @@ class TestMemoryPluginExchange:
         """保存一次对话 → get_history 正确返回。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         await plugin.save_exchange("thread_1", "你好", "你好！请问有什么可以帮您的？")
 
         history = await plugin.get_history("thread_1")
 
         assert len(history) == 2
-        assert history[0] == {"role": "user", "content": "你好"}
-        assert history[1] == {"role": "assistant", "content": "你好！请问有什么可以帮您的？"}
+        # 返回消息包含 msg_id / timestamp 扩展字段
+        assert history[0]["role"] == "user" and history[0]["content"] == "你好"
+        assert history[1]["role"] == "assistant" and history[1]["content"] == "你好！请问有什么可以帮您的？"
 
     @pytest.mark.asyncio
     async def test_get_history_empty(self):
         """无消息 → 返回空列表。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         history = await plugin.get_history("nonexistent_thread")
 
         assert history == []
@@ -165,22 +176,24 @@ class TestMemoryPluginExchange:
         """limit 参数限制返回最近 N 条消息。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         for i in range(5):
             await plugin.save_exchange(f"thread_l", f"msg_{i}", f"reply_{i}")
 
         history = await plugin.get_history("thread_l", limit=2)
 
         assert len(history) == 2
-        assert history[0] == {"role": "user", "content": "msg_4"}
-        assert history[-1] == {"role": "assistant", "content": "reply_4"}
+        assert history[0]["role"] == "user" and history[0]["content"] == "msg_4"
+        assert history[-1]["role"] == "assistant" and history[-1]["content"] == "reply_4"
 
     @pytest.mark.asyncio
     async def test_session_isolation(self):
         """不同 thread_id 的数据互不干扰。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         await plugin.save_exchange("t_a", "A说", "回复A")
         await plugin.save_exchange("t_b", "B说", "回复B")
 
@@ -191,6 +204,9 @@ class TestMemoryPluginExchange:
         assert hist_a[0]["content"] == "A说"
         assert len(hist_b) == 2
         assert hist_b[0]["content"] == "B说"
+
+        # 跨 session 互不污染
+        assert "B说" not in [m["content"] for m in hist_a]
 
 
 # ── 异常安全：全部方法降级 ─────────────────────────
@@ -204,7 +220,8 @@ class TestMemoryPluginExceptionSafety:
         """save_exchange 内部异常 → 不传播异常。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         mock_stm = AsyncMock()
         mock_stm.append.side_effect = RuntimeError("Redis unavailable")
         plugin.stm = mock_stm
@@ -219,7 +236,8 @@ class TestMemoryPluginExceptionSafety:
         """get_history 内部异常 → 返回空列表。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         mock_stm = AsyncMock()
         mock_stm.get_history.side_effect = RuntimeError("Redis gone")
         plugin.stm = mock_stm
@@ -233,7 +251,8 @@ class TestMemoryPluginExceptionSafety:
         """所有 5 个方法在异常下均返回 None/[]/不抛异常。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
         # 让所有底层都抛异常
         mock_stm = AsyncMock()
         mock_stm.append.side_effect = RuntimeError("stm fail")

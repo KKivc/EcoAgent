@@ -54,15 +54,7 @@ Plan-04 的目标：构建 FastAPI REST 后端和 Streamlit 前端 UI，让整�
 
 **建议**: API 层使用 `asyncio.to_thread()` 调用 KBRAG 的 sync 方法，或在 KBRAG 中增加 async 别名。
 
-### Defect 5: Settings 全量通过环境变量，无运行时覆盖机制
-
-**问题**: `ecoagent/config.py` 的 `load_config()` 只读取环境变量。API 的 Settings 页面需要运行时修改配置，但没有任何机制支持。
-
-**影响**: 高。Settings UI 作用有限。
-
-**建议**: 新增 `RuntimeSettings` 层，支持内存级配置覆盖（重启后丢失，适合 demo）。
-
-### Defect 6: 数据库会话全局单例 + 模块级状态
+### Defect 5: 数据库会话全局单例 + 模块级状态
 
 **问题**: `ecoagent/data/database.py` 使用模块级全局变量 `_engine` 和 `_session_factory`，通过 `get_engine()` 懒初始化。FastAPI 多 worker 模式下可能有问题。
 
@@ -70,7 +62,7 @@ Plan-04 的目标：构建 FastAPI REST 后端和 Streamlit 前端 UI，让整�
 
 **建议**: FastAPI lifespan 中显式初始化引擎，lifespan 结束时调用 `close_db()`。
 
-### Defect 7: File upload 无存储目录
+### Defect 6: File upload 无存储目录
 
 **问题**: 知识库文档上传需要一个存储目录（如 `data/uploads/`），目前不存在。
 
@@ -78,7 +70,7 @@ Plan-04 的目标：构建 FastAPI REST 后端和 Streamlit 前端 UI，让整�
 
 **建议**: API 启动时自动创建 `data/uploads/` 目录。
 
-### Defect 8: No CORS configuration
+### Defect 7: No CORS configuration
 
 **问题**: FastAPI 无 CORS 中间件。Streamlit（默认 8501 端口）和 FastAPI（8000 端口）跨域请求会被浏览器拦截。
 
@@ -98,15 +90,14 @@ Plan-04 的目标：构建 FastAPI REST 后端和 Streamlit 前端 UI，让整�
 |--------|------|---------|-----------|---------|
 | **D1** | `CustomerServiceAgent.__init__` 每次创建完整图 | API 启动时预编译图，每次请求只创建 tool_registry | **Task 4.1** | `build_supervisor_graph()` 在 lifespan 中执行一次；`create_tool_registry(session)` 每次请求创建 |
 | **D2** | Trace 无持久化存储 | 内存 dict 存储 + 1000 条 LRU 淘汰 | **Task 4.4** | `ecoagent/api/deps.py` 的 `get_trace_store()` 返回有上限的 dict |
-| **D3** | ShortTermMemory 与 Agent 完全解耦 | 新增 MemoryPlugin 在 chat 前后注入 | **Task 4.7** | `memory_integration.py` → chat 前注入用户画像，chat 后保存历史 |
-| **D4** | `KBRAG._run_async()` 线程桥接 | 不调用 `_run_async()`，改用 `asyncio.to_thread()` | **Task 4.5** | `await asyncio.to_thread(kb.ingest_document, path)` 包装 sync 方法 |
-| **D5** | Settings 全量环境变量，无运行时覆盖 | 新增 RuntimeSettings 内存覆盖层 | **Task 4.6** | `ecoagent/infra/settings.py` — `get()` 先查覆盖层，再查 env |
-| **D6** | 数据库会话全局单例懒初始化 | lifespan 中显式初始化 + 关闭 | **Task 4.1** | `lifespan` startup → `get_engine()`, shutdown → `close_db()` |
-| **D7** | File upload 无存储目录 | `data/uploads/` 自动创建 | **Task 4.1** | lifespan startup 中 `os.makedirs("data/uploads", exist_ok=True)` |
-| **D8** | 无 CORS 配置 | FastAPI 添加 CORSMiddleware | **Task 4.1** | `app.add_middleware(CORSMiddleware, allow_origins=[...])` |
-| **D9** | Worker 间上下文丢失 | process() 传入 chat_history + worker_context | **Task 4.2** | `base.py`: process 增加 chat_history 参数；`graph.py`: _execute 从 state 提取历史；`state.py`: 新增 worker_context 字段 |
-| **D10** | LLM 路由不准无纠错 | Worker not_my_domain 拒绝 + 重新路由 | **Task 4.8** | WorkerResult 新增 not_my_domain 字段；graph 增加 re_route 条件边；re_route_count ≤ 2 |
-| **D11** | 路由置信度低时未确认 | 多轮消歧，反问用户澄清意图 | **Task 4.9** | router.md 新增 clarify 类别；state 新增 clarity_question；synthesize 输出反问 |
+| **D3** | ShortTermMemory 与 Agent 完全解耦 | 新增 MemoryPlugin 在 chat 前后注入 | **Task 4.6** | `memory_integration.py` → chat 前注入用户画像，chat 后保存历史 |
+| **D4** | `KBRAG._run_async()` 线程桥接 | 不调用 `_run_async()`，改用 `asyncio.to_thread()` | **Task 4.4** | `await asyncio.to_thread(kb.ingest_document, path)` 包装 sync 方法 |
+| **D5** | 数据库会话全局单例懒初始化 | lifespan 中显式初始化 + 关闭 | **Task 4.1** | `lifespan` startup → `get_engine()`, shutdown → `close_db()` |
+| **D6** | File upload 无存储目录 | `data/uploads/` 自动创建 | **Task 4.1** | lifespan startup 中 `os.makedirs("data/uploads", exist_ok=True)` |
+| **D7** | 无 CORS 配置 | FastAPI 添加 CORSMiddleware | **Task 4.1** | `app.add_middleware(CORSMiddleware, allow_origins=[...])` |
+| **D8** | Worker 间上下文丢失 | process() 传入 chat_history + worker_context | **Task 4.2** | `base.py`: process 增加 chat_history 参数；`graph.py`: _execute 从 state 提取历史；`state.py`: 新增 worker_context 字段 |
+| **D9** | LLM 路由不准无纠错 | Worker not_my_domain 拒绝 + 重新路由 | **Task 4.7** | WorkerResult 新增 not_my_domain 字段；graph 增加 re_route 条件边；re_route_count ≤ 2 |
+| **D10** | 路由置信度低时未确认 | 多轮消歧，反问用户澄清意图 | **Task 4.8** | router.md 新增 clarify 类别；state 新增 clarity_question；synthesize 输出反问 |
 | **D12** | MemorySaver 纯内存，跨请求/跨重启 checkpoint 全丢 | 改为 AsyncSqliteSaver 持久化到独立文件 | **Task 4.1** | `checkpoint.py` 用 `AsyncSqliteSaver.from_conn_string()` 替代 MemorySaver；存入 `data/.checkpoints/` |
 
 ---
@@ -158,15 +149,7 @@ Metrics 不需要独立存储。每次请求从 trace_store 中聚合计算：
 - 调用次数 = len(trace_store)
 - 平均耗时 = sum(steps.latency_ms) / total_calls
 
-### ADR-04-5: Config 覆盖 — 内存级 RuntimeSettings
-
-新增 `RuntimeSettings` 类，维护一个 `dict[str, str]` 覆盖层：
-- `get(key)` → 先查覆盖层，再查环境变量
-- `set(key, value)` → 写入覆盖层
-- 不影响 `.env` 文件
-- 重启后覆盖丢失
-
-### ADR-04-6: UI 状态管理 — Streamlit session_state + URL params
+### ADR-04-5: UI 状态管理 — Streamlit session_state + URL params
 
 - 对话 thread_id 通过 URL query param 传递 (`?thread_id=xxx`)
 - 对话历史存储在 Streamlit `session_state` 中
@@ -186,24 +169,20 @@ Metrics 不需要独立存储。每次请求从 trace_store 中聚合计算：
                           │                          │
 4.1 ──→ 4.4 KB API ──────┤                          │
                           │                          │
-4.1 ──→ 4.5 Settings API ┤                          │
+4.5 Memory 注入 ─────────┤                          │
                           │                          │
-4.6 Memory 注入 ─────────┤                          │
+4.6 路由健壮性 ──────────┤                          │
                           │                          │
-4.8 路由健壮性 ──────────┤                          │
-                          │                          │
-4.9 多轮消歧 ────────────┤                          │
-4.8 路由健壮性 ──────────┤                          │
-4.9 多轮消歧 ────────────┤                          │
+4.7 多轮消歧 ────────────┤                          │
+4.6 路由健壮性 ──────────┤                          │
+4.7 多轮消歧 ────────────┤                          │
                           │                          │
                           ↓                          ↓
-                    4.10 Chat UI              4.11 Trace Dashboard
+                    4.8 Chat UI               4.9 Trace Dashboard
                                                     │
-                    4.12 KB UI ─────────────────────┤
+                    4.10 KB UI ─────────────────────┤
                                                     │
-                    4.13 Settings UI ───────────────┤
-                                                    │
-                    4.14 回归 + 文档 ─────────────────┘
+                    4.11 回归 + 文档 ────────────────┘
 ```
 
 ---
@@ -569,71 +548,7 @@ curl http://localhost:8000/api/kb/documents
 
 ---
 
-### Task 4.6: Settings API — GET/PUT /api/settings
-
-**修复缺陷:** D5（RuntimeSettings 内存覆盖层，Env → RuntimeSettings → API）
-
-**Description:** 运行时配置查看和更新 API。覆盖层不持久到文件，重启后丢失。
-
-**Acceptance criteria:**
-- [ ] `ecoagent/api/routes/settings.py` — GET /api/settings
-  - 返回 RuntimeSettings 中所有可配置项：
-    ```json
-    {
-      "llm_model": "deepseek-v4-flash",
-      "llm_temperature": 0.7,
-      "embedding_model": "BAAI/bge-large-zh-v1.5",
-      "top_k": 5,
-      "retrieval_mode": "hybrid"
-    }
-    ```
-  - 不暴露敏感字段：API keys、passwords、connection strings
-- [ ] `PUT /api/settings` — 更新配置
-  - 仅接受白名单字段更新
-  - 敏感字段拒绝写入 → 400
-  - Response: `{"status": "updated", "updated_fields": [...], "not_updated": [...]}`
-- [ ] `ecoagent/infra/settings.py` — RuntimeSettings 类（提取到单独模块）
-  - 内部 `_overrides: dict[str, str]`
-  - `get(key)` → `overrides.get(key) or os.getenv(key)`
-  - `set(key, value)` → `overrides[key] = value`
-  - 白名单: "llm_model", "llm_temperature", "top_k", "retrieval_mode"
-  - 黑名单: 所有含 "KEY"、"PASSWORD"、"SECRET"、"TOKEN"、"URI" 的字段
-
-**边界条件：**
-| 场景 | 处理 |
-|------|------|
-| 设置黑名单字段 | 400: "不能修改此配置项" |
-| 设置未知字段 | 400: "未知配置项" |
-| 设置无效值（如 temperature 大于 1） | 400: "无效值" |
-| 读取 while 部分字段未设置 | 返回默认值 |
-| 并发设置 | 最后写入生效（无事务语义，用于 demo 足够） |
-
-**异常处理：**
-- 类型校验失败 → 400 + 错误信息
-- RuntimeSettings 未初始化 → 500
-
-**Verification:**
-```bash
-uv run pytest tests/test_api_settings.py -x -v
-curl -X GET http://localhost:8000/api/settings
-curl -X PUT http://localhost:8000/api/settings \
-  -H "Content-Type: application/json" \
-  -d '{"llm_temperature": 0.5}'
-```
-
-**Files likely touched:**
-- `ecoagent/infra/settings.py` — 新建
-- `ecoagent/api/routes/settings.py` — 新建
-- `ecoagent/api/schemas.py` — 更新
-- `ecoagent/api/main.py` — 更新（注入 RuntimeSettings）
-- `tests/test_api_settings.py` — 新建
-- `tests/test_settings.py` — 新建（单元测试）
-
-**Estimated scope:** Small (2 新建 + 2 tests)
-
----
-
-### Task 4.7: Memory → Agent 注入
+### Task 4.6: Memory → Agent 注入
 
 **修复缺陷:** D3（ShortTermMemory/LongTermMemory 接入 Agent 流）
 
@@ -689,7 +604,7 @@ uv run pytest tests/test_api_chat.py -x -v  # 仍然通过
 
 ---
 
-### Checkpoint: After Tasks 4.1–4.7 (API 层 + Memory + 路由健壮性)
+### Checkpoint: After Tasks 4.1–4.6 (API 层 + Memory + 路由健壮性)
 - [ ] `uv run pytest tests/test_api_*.py -x -v` 全部通过
 - [ ] `uv run pytest tests/test_routing_robustness.py -x -v` 全部通过
 - [ ] `uv run uvicorn ecoagent.api.main:app` 正常启动
@@ -698,7 +613,7 @@ uv run pytest tests/test_api_chat.py -x -v  # 仍然通过
 
 ---
 
-### Task 4.8: 路由健壮性 — Worker not_my_domain 拒绝 + 重新路由
+### Task 4.7: 路由健壮性 — Worker not_my_domain 拒绝 + 重新路由
 
 **修复缺陷:** LLM 路由不准时，Worker 自检后拒绝并触发 Supervisor 重新路由
 
@@ -778,7 +693,7 @@ uv run pytest tests/test_agents_base.py -x -v  # 向后兼容
 
 ---
 
-### Task 4.9: 多轮消歧 — Supervisor 不确定意图时反问用户
+### Task 4.8: 多轮消歧 — Supervisor 不确定意图时反问用户
 
 **修复缺陷:** LLM 路由置信度低时直接 dispatch，可能导致 Worker 处理不相关问题
 
@@ -850,7 +765,7 @@ uv run pytest tests/test_clarify_routing.py -x -v     # 新增消歧测试
 
 ---
 
-### Task 4.10: Streamlit Chat UI — Home.py（对话 + Live Dissect）
+### Task 4.9: Streamlit Chat UI — Home.py（对话 + Live Dissect）
 
 **Description:** 主对话页面，包含消息输入、对话展示、Agent 推理过程实时展示（Live Dissect）。
 
@@ -920,7 +835,7 @@ uv run streamlit run ui/Home.py
 
 ---
 
-### Task 4.11: Streamlit Trace Dashboard
+### Task 4.10: Streamlit Trace Dashboard
 
 **Description:** Trace 可视化页面，展示每个对话的 Agent 执行步骤、耗时、token 消耗。
 
@@ -961,7 +876,7 @@ uv run streamlit run ui/Home.py
 
 ---
 
-### Task 4.12: Streamlit Knowledge Base UI
+### Task 4.11: Streamlit Knowledge Base UI
 
 **Description:** 知识库管理页面，支持文档上传、查看、删除。
 
@@ -1007,48 +922,7 @@ uv run streamlit run ui/Home.py
 
 ---
 
-### Task 4.13: Streamlit Settings UI
-
-**Description:** 配置查看和编辑页面。
-
-**Acceptance criteria:**
-- [ ] `ui/pages/04_Settings.py` — Streamlit 页面
-- [ ] 配置展示:
-  - 目前显示: LLM 模型、温度、Top-K、检索模式
-  - 敏感字段只显示 "••••••" 不显示真实值
-- [ ] 配置编辑:
-  - 温度: slider (0.0 - 1.0)
-  - LLM 模型: 文本输入
-  - Top-K: number input (1-20)
-  - 检索模式: selectbox ("hybrid" / "vector")
-  - 保存按钮 → PUT /api/settings
-- [ ] 系统状态面板:
-  - 数据库连接状态 ✅/❌
-  - Redis 连接状态 ✅/❌
-  - Neo4j 连接状态 ✅/❌
-  - ChromaDB 状态 ✅/❌
-  - 上次启动时间
-
-**边界条件：**
-- 配置值无效 → 表单 inline 校验
-- 保存失败 → 显示错误信息，保留表单状态
-- 系统状态检查失败 → 显示 ❌ + 错误信息
-
-**Verification:**
-```bash
-# 手动验证
-uv run streamlit run ui/Home.py
-# 导航到 Settings 页面
-```
-
-**Files likely touched:**
-- `ui/pages/04_Settings.py` — 新建
-
-**Estimated scope:** Small (1 文件)
-
----
-
-### Task 4.14: 全量回归 + 文档 + 最终验证
+### Task 4.12: 全量回归 + 文档 + 最终验证
 
 **Description:** 全部测试回归、代码格式化、更新 spec/todo、撰写 README。
 
@@ -1062,7 +936,6 @@ uv run streamlit run ui/Home.py
   - Memory 注入 ✅
   - Trace Dashboard ✅
   - KB Management UI ✅
-  - Settings UI ✅
 - [ ] `tasks/todo.md` 标记 Plan-04 全部完成
 - [ ] `README.md` 撰写：
   - 项目简介
@@ -1077,7 +950,6 @@ uv run streamlit run ui/Home.py
   3. 测试对话流程：输入消息 → 获得回复 → 查看 Live Dissect
   4. 测试 Trace Dashboard：查看对话 trace
   5. 测试 KB 上传：上传 PDF → 检索 → 删除
-  6. 测试 Settings：修改配置 → 保存 → 确认
 
 **Verification:**
 ```bash
@@ -1107,15 +979,12 @@ ecoagent/api/routes/chat.py             # 对话 API
 ecoagent/api/routes/trace.py            # Trace API
 ecoagent/api/routes/metrics.py          # Metrics API
 ecoagent/api/routes/kb.py               # KB API
-ecoagent/api/routes/settings.py         # Settings API
-ecoagent/infra/settings.py              # RuntimeSettings
 ecoagent/agent/memory_integration.py    # MemoryPlugin
 ui/__init__.py                          # ui 包
 ui/Home.py                              # 主对话页
 ui/pages/__init__.py                    # pages 包
 ui/pages/01_Trace_Dashboard.py          # Trace 页面
 ui/pages/03_Knowledge_Base.py           # KB 管理页面
-ui/pages/04_Settings.py                 # 设置页面
 README.md                               # 项目说明
 ```
 
@@ -1123,7 +992,7 @@ README.md                               # 项目说明
 ```
 ecoagent/api/__init__.py                # 更新导出
 ecoagent/api/routes/chat.py             # 集成 MemoryPlugin
-ecoagent/api/main.py                    # 集成 RuntimeSettings
+ecoagent/api/main.py                    # 注入 app.state.settings
 docs/specs/spec-00-master.md            # 更新状态
 tasks/todo.md                           # 标记完成
 ecoagent/api/schemas.py                 # 增量添加模型
@@ -1136,8 +1005,6 @@ tests/test_api_chat.py                  # Chat API 测试
 tests/test_api_trace.py                 # Trace API 测试
 tests/test_api_metrics.py               # Metrics API 测试
 tests/test_api_kb.py                    # KB API 测试
-tests/test_api_settings.py              # Settings API 测试
-tests/test_settings.py                  # RuntimeSettings 单元测试
 tests/test_memory_integration.py        # MemoryPlugin 测试
 tests/test_worker_context.py            # Worker 上下文传递测试
 tests/test_routing_robustness.py        # not_my_domain 重新路由测试
@@ -1189,8 +1056,7 @@ Streamlit UI                    FastAPI                        LangGraph
 | POST | `/api/kb/upload` | 上传文档 | multipart | `UploadResponse` |
 | GET | `/api/kb/documents` | 文档列表 | — | `DocumentListResponse` |
 | DELETE | `/api/kb/documents/{filename}` | 删文档 | — | `DeleteResponse` |
-| GET | `/api/settings` | 读配置 | — | `SettingsResponse` |
-| PUT | `/api/settings` | 改配置 | `SettingsUpdateRequest` | `SettingsUpdateResponse` |
+
 
 ---
 
@@ -1202,7 +1068,7 @@ Streamlit UI                    FastAPI                        LangGraph
 | **不同 thread_id 并发 chat** | 多个 graph 并行执行 | 完全独立实例，无共享状态 |
 | **并发 cancel_order** | 订单被取消两次 | 已有原子 UPDATE + WHERE status='pending' |
 | **并发文档上传同名文件** | 新旧 chunks 混合 | 文件级锁 + 先入库后替换 |
-| **并发 settings 写入** | 覆盖冲突 | 最后写入策略（demo 可接受） |
+
 | **Session pool 耗尽** | 新请求等待连接 | pool_size=20 + max_overflow=10 |
 | **Trace store 写并发** | 数据竞争 | `threading.Lock` 保护 |
 
@@ -1218,7 +1084,7 @@ Streamlit UI                    FastAPI                        LangGraph
 | KBRAG `_run_async` 线程问题 | 中 — FastAPI async 端点中调用 sync 方法阻塞 event loop | 使用 `asyncio.to_thread()` 或直接调用 async 内部方法 |
 | SQLite 写并发受限 | 中 — WAL 模式允许多读一写 | demo 场景下足够；后续可启用 aiosqlite 的 `check_same_thread=False` |
 | 测试覆盖不足（UI 层） | 中 — Streamlit UI 难以自动化测试 | 手动测试 checklist + API 层完整自动化测试 |
-| Config 覆盖层重启丢失 | 低 — demo 场景可接受 | 文档明确说明 |
+
 
 ---
 
@@ -1233,6 +1099,6 @@ Streamlit UI                    FastAPI                        LangGraph
 ## 验证策略
 
 1. **每 Task 独立验证**：对应测试文件通过
-2. **Task 4.7 checkpoint**：API 层全部测试通过
+2. **Task 4.6 checkpoint**：API 层全部测试通过
 3. **全量回归**：`pytest tests/ -x -v && ruff check . && ruff format . --check`
 4. **端到端手动验证**：启动后端 + 前端，测试完整用户旅程

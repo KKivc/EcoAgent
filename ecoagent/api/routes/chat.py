@@ -16,7 +16,7 @@ from ecoagent.api.deps import (
     get_graph,
     get_llm_client,
     get_memory_plugin,
-    get_settings,
+    get_config,
     get_trace_store,
 )
 from ecoagent.api.schemas import ChatHistoryResponse, ChatRequest, ChatResponse, MessageItem
@@ -45,7 +45,7 @@ async def chat_handler(
     llm=Depends(get_llm_client),
     memory=Depends(get_memory_plugin),
     trace_store=Depends(get_trace_store),
-    settings=Depends(get_settings),
+    config=Depends(get_config),
 ) -> ChatResponse:
     """处理用户聊天消息，调用 Supervisor graph 生成回复。
 
@@ -99,8 +99,8 @@ async def chat_handler(
                 "_llm_client": llm,
                 "_db_session": db,
                 "_config": {
-                    "api_key": settings.get("api_key", ""),
-                    "model": settings.get("model", ""),
+                    "api_key": config.llm_api_key,
+                    "model": config.llm_model,
                 },
             }
         }

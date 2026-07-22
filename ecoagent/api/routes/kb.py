@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -76,8 +77,6 @@ async def upload_document(
         f.write(raw)
 
     # ── 入库 ──
-    import asyncio
-
     result = await asyncio.to_thread(kbrag.ingest_document, file_path)
 
     return UploadResponse(
@@ -104,7 +103,7 @@ async def list_documents() -> DocumentListResponse:
                 filename=name,
                 size_bytes=stat.st_size,
                 last_modified=time.strftime(
-                    "%Y-%m-%dT%H:%M:%S", time.gmtime(stat.st_mtime)
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(stat.st_mtime)
                 ),
             )
         )

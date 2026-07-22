@@ -47,9 +47,9 @@ def get_kbrag(request: Request) -> Any:
     return request.app.state.kbrag
 
 
-def get_settings(request: Request) -> Any:
-    """从 ``app.state`` 获取运行时设置。"""
-    return request.app.state.settings
+def get_config(request: Request) -> Any:
+    """从 ``app.state`` 获取运行时配置。"""
+    return request.app.state.cfg
 
 
 def get_memory_plugin(request: Request) -> Any:

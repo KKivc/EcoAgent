@@ -13,7 +13,7 @@ from ecoagent.api.deps import (
     get_graph,
     get_llm_client,
     get_memory_plugin,
-    get_settings,
+    get_config,
     get_trace_store,
 )
 from ecoagent.api.main import app
@@ -34,7 +34,10 @@ def mock_deps():
     }
 
     mock_llm = AsyncMock()
-    mock_settings = {}
+
+    from types import SimpleNamespace
+
+    mock_config = SimpleNamespace(llm_api_key="", llm_model="")
 
     mock_memory = AsyncMock()
     mock_memory.inject_user_profile = AsyncMock(return_value=None)
@@ -44,7 +47,7 @@ def mock_deps():
         get_graph: lambda: mock_graph,
         get_llm_client: lambda: mock_llm,
         get_trace_store: lambda: trace_store,
-        get_settings: lambda: mock_settings,
+        get_config: lambda: mock_config,
         get_db: lambda: AsyncMock(),
         get_memory_plugin: lambda: mock_memory,
     }
@@ -54,7 +57,7 @@ def mock_deps():
         "trace_store": trace_store,
         "mock_graph": mock_graph,
         "mock_llm": mock_llm,
-        "mock_settings": mock_settings,
+        "mock_config": mock_config,
         "mock_memory": mock_memory,
     }
 

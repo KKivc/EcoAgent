@@ -71,11 +71,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.warning("Failed to initialize KBRAG", exc_info=True)
         app.state.kbrag = None
 
-    # Runtime settings
-    app.state.settings = {
-        "api_key": cfg.llm_api_key,
-        "model": cfg.llm_model,
-    }
+    # 运行时配置（供 graph 执行上下文使用）
+    app.state.cfg = cfg
 
     # MemoryPlugin（容错：初始化失败 = None）
     try:
@@ -89,6 +86,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     yield
 
     # ── Shutdown ──
+    memory_plugin = getattr(app.state, "memory_plugin", None)
+    if memory_plugin is not None:
+        try:
+            await memory_plugin.close()
+        except Exception:
+            logger.warning("Failed to close AgentMemoryPlugin", exc_info=True)
     await close_db()
 
 

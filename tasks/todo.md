@@ -1,4 +1,4 @@
-# Todo: Plan-04 FastAPI 后端 + Streamlit UI + Memory 集成
+# Plan-04: FastAPI 后端 + Streamlit UI + Memory 集成
 
 Plan-04 目标：搭建 REST API 和 Web UI，使 EcoAgent 可通过浏览器访问。
 
@@ -17,10 +17,11 @@ Plan-04 目标：搭建 REST API 和 Web UI，使 EcoAgent 可通过浏览器访
 ```
 4.1 ──→ 4.2 ──→ 4.3
 4.1 ──→ 4.4
-4.2 ──→ 4.5
-4.3 ──→ 4.6
-4.4 ──→ 4.7
-4.5, 4.6, 4.7 ──→ 4.8
+4.2 ──→ 4.5 ──→ 4.6 (三层记忆)
+4.3 ──→ 4.7
+4.4 ──→ 4.8
+4.6 ──→ 4.7
+4.7, 4.8, 4.9 ──→ 4.10
 ```
 
 ---
@@ -186,10 +187,14 @@ uv run pytest tests/test_api_kb.py -x -v
 
 ---
 
-## Task 4.5: Memory → Agent 注入
+## Task 4.5: Memory → Agent 注入（中间件式初始实现）
 
-**Description:** 将 ShortTermMemory/LongTermMemory 注入 Agent 执行流。
+**Description:** 将 ShortTermMemory/LongTermMemory 注入 Agent 执行流（初始版本，以 API 中间件形式集成）。
 **测试策略:** 1 个测试文件，mock MemoryPlugin，测注入逻辑而非 Redis/ChromaDB I/O。
+
+> **⚠️ 此版本为过渡实现。完整的 L1+L2+L3 三层记忆架构见 4.6。**
+> 当前架构: `API Handler → AgentMemoryPlugin(middleware) → Graph.invoke()`
+> 目标架构: `Agent(内置 WorkingMemory State + Memory Tool)` 
 
 **Acceptance criteria:**
 - [x] `ecoagent/agent/memory_integration.py` 创建，实现 `AgentMemoryPlugin`：
@@ -212,7 +217,6 @@ uv run pytest tests/test_api_kb.py -x -v
 **Verification:**
 ```bash
 uv run pytest tests/test_memory_integration.py -x -v
-# 验证不影响现有测试
 uv run pytest tests/test_api_chat.py -x -v
 ```
 
@@ -223,7 +227,11 @@ uv run pytest tests/test_api_chat.py -x -v
 
 ---
 
-### Checkpoint: After Tasks 4.1–4.5 (API 层完成)
+## Checkpoint: After Tasks 4.1–4.5 (API 层 + 初始 Memory 注入完成)
+
+> Tasks 4.1-4.5 已全部完成，API 层可独立运行。
+> **Task 4.6（三层记忆）是增量扩展，与 API 层独立，可并行开发。**
+
 - [x] `uv run pytest tests/test_api_*.py tests/test_memory_integration.py -x -v` 全部通过
 - [x] `uv run uvicorn ecoagent.api.main:app` 启动正常（不报错）
 - [x] `curl http://localhost:8000/api/health` 返回 `{"status": "ok"}`
@@ -231,7 +239,261 @@ uv run pytest tests/test_api_chat.py -x -v
 
 ---
 
-## Task 4.6: Streamlit Chat UI
+## Task 4.6: 三层记忆架构 — WorkingMemory + 蒸馏 + Agent 内嵌
+
+**Description:** 将 Task 4.5 的中间件式 MemoryPlugin 重构为 L1(Redis 会话态)+L2(State 工作区)+L3(蒸馏长期记忆)三层体系，嵌入 LangGraph Agent 内部。
+**测试策略:** 单元测试 mock L1/L2/L3 各层接口；集成测试验证 Agent 内嵌后 chat 流程。
+
+**存储映射：**
+```
+L1: Redis (list)           — 会话原文快存，最近 20 轮 FIFO，加 msg_id 索引
+L2: LangGraph State (dict) — 当前工作区：intent, entities, execution, reasoning_trail
+L3: ChromaDB + SQLite FTS5 — 蒸馏长期记忆：用户画像 + 跨会话知识，Dense+BM25 混合检索
+```
+
+**与 Task 4.5 的关系：**
+```
+4.5 现状: API → AgentMemoryPlugin(middleware) → STM/LTM → Graph.invoke()
+5.5 目标: API → Graph.invoke(Agent 内嵌 WorkingMemory + Memory Tool)
+```
+
+**迁移策略：** 4.5 代码在 5.5 完成前不改不删，每做完一层追加一层，最后合并清理。
+
+---
+
+### 4.6.1 L1 会话原文快存 — msg_id 索引 + FIFO 增强
+
+**Description:** 在现有 ShortTermMemory 基础上，每条消息分配 `msg_id` 和 `timestamp`，建立 `msg_id → content` 的正向索引和 `msg_id → chunk_id` 的反向索引（供 L3 原文回跳）。不引入新依赖。
+
+**Acceptance criteria:**
+- [ ] `ecoagent/infra/memory.py` — `ShortTermMemory` 增强：
+  - `append()` 改为 `append(session_id, role, content) → str`（返回 msg_id）
+  - msg_id 格式: `{session_id}_{turn}_{uuid4().hex[:6]}`
+  - 消息存储结构: `{"msg_id": ..., "role": ..., "content": ..., "timestamp": ...}`
+  - 新增 `get_message(msg_id) → dict | None` — 按 msg_id 取单条原文
+  - 新增 `add_tag(msg_id, tag: str, value: str)` — 给消息打标签（L3 用：给 chunk_id 打 tag="chunk_ref"）
+  - 新增 `get_tag(msg_id, tag: str) → str | None` — 取标签值
+  - tag 存储在 Redis hash `session:{session_id}:tags`
+  - 向后兼容：现有 `append(session_id, role, content) → None` 改为 `→ str`，测试适配
+- [ ] `msg_id` 分配在 `AgentMemoryPlugin.save_exchange()` 中做
+- [ ] **不**改 Redis 依赖，fakeredis 测试继续可用
+- [ ] 现有 `tests/test_memory.py` 全部通过（适配返回 str）
+- [ ] `tests/test_memory_integration.py` 全部通过
+
+**Verification:**
+```bash
+uv run pytest tests/test_memory.py -x -v
+uv run pytest tests/test_memory_integration.py -x -v
+```
+
+**Files likely touched:**
+- `ecoagent/infra/memory.py` — ShortTermMemory 增强
+- `ecoagent/agent/memory_integration.py` — save_exchange 返回 msg_id
+- `tests/test_memory.py` — 适配 append → str
+
+---
+
+### 4.6.2 L2 当前工作区 — WorkingMemory 嵌入 LangGraph State
+
+**Description:** 在 `SupervisorState` 中新增 `working_memory` 子结构，包含 intent、entities、execution、reasoning_trail 四个区块。Agent 执行过程中由各 node 写入、读取。
+
+**Acceptance criteria:**
+- [ ] `ecoagent/agent/state.py` — `SupervisorState` 新增字段：
+  ```python
+  class WorkingMemory(TypedDict, total=False):
+      intent: IntentState
+      entities: dict[str, EntityRecord]
+      execution: ExecutionState
+      reasoning_trail: list[ReasoningStep]
+  ```
+  - `IntentState`: `label, original_query, confidence, resolved_at`
+  - `EntityRecord`: `value, category, source, confidence, turn, updated_at`
+  - `ExecutionState`: `phase, current_worker, worker_input, errors, progress`
+  - `ReasoningStep`: `type, description, input_summary, output_summary, latency_ms, timestamp`
+  - State 默认值: `working_memory: {"intent": {}, "entities": {}, "execution": {"phase": "routing", "errors": []}, "reasoning_trail": []}`
+- [ ] `ecoagent/agent/graph.py` — routing node 写入 `working_memory.intent`（label + 原 query + 置信度）
+- [ ] `ecoagent/agent/graph.py` — _execute node 写入 `working_memory.execution.phase + .current_worker`
+- [ ] `ecoagent/agent/graph.py` — synthesize node 写入 `working_memory.reasoning_trail`（各步摘要）
+- [ ] `ecoagent/agent/graph.py` — 新增 `extract_entities` node（可选简单正则/LLM 提取，首次用基类空实现）
+- [ ] 新的 `working_memory` 字段完全可空兼容——现有 graph 执行不依赖它
+- [ ] 现有 `test_agents_*.py` 全部通过（新增字段不改变现有行为）
+- [ ] `ecoagent/api/routes/trace.py` — 新增从 `reasoning_trail` 生成 trace 的路径（回退到现有 trace_store）
+
+**边界条件：**
+- 空 intent → execution.phase = "routing" 默认值
+- entities 无值 → 工具调用时跳过实体注入
+- reasoning_trail 空 → trace 退回到 trace_store
+
+**Verification:**
+```bash
+uv run pytest tests/test_agents_base.py -x -v
+uv run pytest tests/test_api_chat.py -x -v
+uv run pytest tests/test_working_memory.py -x -v
+```
+
+**Files likely touched:**
+- `ecoagent/agent/state.py` — WorkingMemory + 字段
+- `ecoagent/agent/graph.py` — 各 node 写 L2
+- `ecoagent/agent/supervisor.py` — routing 写 intent
+- `ecoagent/api/routes/trace.py` — reasoning_trail 路径
+- `tests/test_working_memory.py` — 新建
+
+---
+
+### 4.6.3 对话蒸馏管道 — 切块 → LLM 提取 → 双路入库
+
+**Description:** 会话结束后（或异步触发），将 L1 对话原文切块、LLM 提取摘要/事实/偏好/高频问题，写入 L3 ChromaDB（dense 向量）和 SQLite FTS5（BM25 倒排索引）。
+
+> **蒸馏触发策略（一期）：** Redis 发布订阅或定时 poll。第一期在 `save_exchange` 后立即跑一次轻量蒸馏（仅提取当前 turn 的事实），全量蒸馏后台异步跑。
+
+**Acceptance criteria:**
+- [ ] `ecoagent/memory/distiller.py` 新建，实现 `SessionDistiller`：
+  - `__init__(llm_client, chroma_collection, session_factory)` — 依赖注入
+  - `async distill_one_turn(thread_id, user_msg, assistant_msg) → list[str]` — 对单轮对话
+    - 输入：用户消息 + 助手回复
+    - LLM 提取：`{ "facts": [...], "preferences": [...], "summary": "...", "questions": [...] }`
+    - 每条提取结果写入 ChromaDB（doc=内容, metadata={type, source_msg_id, thread_id, turn, timestamp}）
+  - `async distill_session(thread_id) → int` — 重提整个 session（入群后 batch 跑历史）
+- [ ] `ecoagent/memory/bm25_index.py` 新建，实现 `BM25Index`：
+  - `add_documents(docs: list[dict])` — 写入 SQLite FTS5
+  - `search(query, top_k=5) → list[dict]` — BM25 检索
+  - 字段: `doc_id, content, source_msg_id, thread_id, type, timestamp`
+- [ ] `ecoagent/agent/memory_integration.py` — `save_exchange` 末尾触发 `distill_one_turn`（异步 fire-and-forget）
+- [ ] LLM 提取失败不阻塞主流程（降级跳过，log warning）
+
+**Verification:**
+```bash
+uv run pytest tests/test_distiller.py -x -v
+uv run pytest tests/test_bm25_index.py -x -v
+uv run pytest tests/test_memory_integration.py -x -v  # 不破坏现有路径
+```
+
+**Files likely touched:**
+- `ecoagent/memory/distiller.py` — 新建
+- `ecoagent/memory/bm25_index.py` — 新建
+- `ecoagent/memory/__init__.py` — 新建
+- `ecoagent/agent/memory_integration.py` — save_exchange 后触发蒸馏
+- `tests/test_distiller.py` — 新建
+- `tests/test_bm25_index.py` — 新建
+
+---
+
+### 4.6.4 L3 Hybrid Retriever — Dense+BM25 融合 + 原文回跳
+
+**Description:** 实现 Hybrid 检索器，融合 ChromaDB 向量检索 + SQLite FTS5 BM25 检索，RRF 融合排序。检索结果携带 `source_msg_id`，客户端可回跳到 L1 取原始消息。
+
+**Acceptance criteria:**
+- [ ] `ecoagent/memory/hybrid_retriever.py` 新建，实现 `HybridRetriever`：
+  - `__init__(chroma_collection, bm25_index, weights=(0.5, 0.5))` — Dense/BM25 权重
+  - `async search(user_id, query, top_k=5) → list[MemoryHit]`:
+    ```python
+    class MemoryHit(TypedDict):
+        content: str
+        type: str  # "fact" | "preference" | "summary" | "question"
+        source_msg_id: str
+        thread_id: str
+        score: float
+        distance: float | None
+        bm25_score: float | None
+    ```
+  - 融合策略: RRF（Reciprocal Rank Fusion）— `score = 1/(k + rank_dense) * w_dense + 1/(k + rank_bm25) * w_bm25`
+- [ ] `ecoagent/memory/__init__.py` — 导出 `HybridRetriever`, `MemoryHit`
+- [ ] `MemoryHit.source_msg_id` → L1 `get_message(msg_id)` 取原始对话（原文回跳）
+- [ ] `AgentMemoryPlugin.inject_facts()` 改用 `HybridRetriever.search()` 替代纯 Chroma 检索
+- [ ] Chroma 不可用或 BM25 不可用时降级为单一检索（不崩溃）
+
+**Verification:**
+```bash
+uv run pytest tests/test_hybrid_retriever.py -x -v
+uv run pytest tests/test_memory_integration.py -x -v  # inject_facts 新路径
+```
+
+**Files likely touched:**
+- `ecoagent/memory/hybrid_retriever.py` — 新建
+- `ecoagent/memory/__init__.py` — 更新导出
+- `ecoagent/agent/memory_integration.py` — inject_facts 改用 HybridRetriever
+- `tests/test_hybrid_retriever.py` — 新建
+
+---
+
+### 4.6.5 Agent 内嵌 — 从中间件改为 State + Tool
+
+**Description:** 将 L1/L2/L3 从 API 中间件 `AgentMemoryPlugin` 移到 LangGraph Agent 内部。
+- L2 WorkingMemory 作为 State 固有字段（4.6.2 已完成）
+- L1/L3 作为 Agent Tool 供 LLM 调用
+- 移除 `AgentMemoryPlugin`，`chat.py` 直调 `graph.ainvoke`
+
+**Acceptance criteria:**
+- [ ] 新增 `MemoryTool`（或整合到现有 Tool Registry）：
+  - `save_message(thread_id, role, content) → str` — 存 L1 + 返回 msg_id
+  - `recall(thread_id, query, top_k=5) → list[MemoryHit]` — Hybrid 检索 L3
+  - `get_user_profile(user_id) → str` — 读画像
+- [ ] `SupervisorState` 新增 `_memory_tool_results: list` 字段（合并 reducer）— 存 tool 返回
+- [ ] `graph.py` — supervisor_routing 节点自动注入用户画像到 system prompt
+- [ ] `graph.py` — synthesize 节点调用 `save_message` 保存对话
+- [ ] `graph.py` — routing 前自动调用 `recall` 检索相关记忆，注入 context
+- [ ] `chat.py` — 移除 `memory=Depends(get_memory_plugin)` 及其所有使用
+- [ ] `ecoagent/api/main.py` — lifespan 中移除 `AgentMemoryPlugin` 初始化
+- [ ] `ecoagent/agent/memory_integration.py` — 删除（功能已被替代）
+- [ ] `ecoagent/api/deps.py` — 删除 `get_memory_plugin`
+- [ ] `tests/test_memory_integration.py` — 替换为集成测试
+
+**Verification:**
+```bash
+uv run pytest tests/test_api_chat.py -x -v  # 无 Depends 版本
+uv run pytest tests/test_agent_memory_tool.py -x -v  # 新增
+```
+
+**Files likely touched:**
+- `ecoagent/agent/graph.py` — 注入 + tool 注册
+- `ecoagent/agent/state.py` — _memory_tool_results
+- `ecoagent/tools/` — MemoryTool 注册
+- `ecoagent/api/routes/chat.py` — 移除 memory Depends
+- `ecoagent/api/main.py` — 移除 AgentMemoryPlugin
+- `ecoagent/api/deps.py` — 移除 get_memory_plugin
+- `ecoagent/agent/memory_integration.py` — **删除**
+- `tests/test_agent_memory_tool.py` — 新建
+- `tests/test_api_chat.py` — 更新 mock
+
+---
+
+### 4.6.6 全量回归 + 清理
+
+**Description:** 全部测试通过、死代码清理、spec/todo 更新。
+
+**Acceptance criteria:**
+- [ ] `uv run pytest tests/ -x -v` 全部通过
+- [ ] `uv run ruff check .` 0 errors
+- [ ] `uv run ruff format . --check` 通过
+- [ ] 删除 `ecoagent/agent/memory_integration.py`（4.6.5 已删）
+- [ ] 删除 `ecoagent/api/deps.py` 中 `get_memory_plugin`（4.6.5 已删）
+- [ ] `docs/specs/spec-00-master.md` 更新三层记忆架构图
+- [ ] `tasks/todo.md` Task 4.6 全部标记 ✅
+
+**Verification:**
+```bash
+uv run pytest tests/ -x -v
+uv run ruff check .
+uv run ruff format . --check
+```
+
+---
+
+### 4.6.7 测试文件清单
+
+| 测试文件 | 类型 | 覆盖 |
+|---------|------|------|
+| test_memory.py | 单元 | ShortTermMemory 增强（append→str, get_message, tag） |
+| test_distiller.py | 单元 | SessionDistiller LLM 提取 + 入库 |
+| test_bm25_index.py | 单元 | BM25Index 增删查 |
+| test_hybrid_retriever.py | 单元 | Dense+BM25 RRF 融合 |
+| test_working_memory.py | 单元 | State WorkingMemory 写入/读取 |
+| test_agent_memory_tool.py | 集成 | MemoryTool 在 Agent 中的调用 |
+| **新增合计** | | **~280 行** |
+
+---
+
+## Task 4.7: Streamlit Chat UI
 
 **Description:** 主对话页面 + Live Dissect Agent 推理展示。
 **测试策略:** 手动测试 checklist（Streamlit 不适合自动化）；API Client 层 1 个紧凑测试文件。
@@ -311,7 +573,7 @@ uv run streamlit run ui/Home.py                # 手动验证
 
 ---
 
-## Task 4.7: Streamlit Trace Dashboard
+## Task 4.8: Streamlit Trace Dashboard
 
 **Description:** Trace 可视化页面。
 **测试策略:** 手动测试。
@@ -352,7 +614,7 @@ uv run streamlit run ui/Home.py  # 导航到 Trace Dashboard
 
 ---
 
-## Task 4.8: Streamlit KB UI
+## Task 4.9: Streamlit KB UI
 
 **Description:** 知识库管理页面。
 **测试策略:** 手动测试。
@@ -396,7 +658,7 @@ uv run streamlit run ui/Home.py  # 导航到 Knowledge Base
 
 ---
 
-## Task 4.9: 全量回归 + 文档
+## Task 4.10: 全量回归 + 文档
 
 **Description:** 回归测试、代码格式化、spec/todo 更新、README。
 **测试策略:** 自动化验证。
@@ -491,3 +753,4 @@ ecoagent/api/routes/chat.py       # MemoryPlugin 集成
 docs/specs/spec-00-master.md      # Plan-04 状态 ✅
 tasks/todo.md                     # Task 完成后打勾
 ```
+

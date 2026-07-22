@@ -36,14 +36,29 @@ class AgentMemoryPlugin:
         """
         from ecoagent.infra.memory import LongTermMemory, ShortTermMemory
 
-        # ShortTermMemory: 总是可用，自动降级到 fakeredis
-        self.stm = ShortTermMemory()
+        # ShortTermMemory: 优先用真实 Redis，不可用降级 fakeredis
+        self._redis_client: Any = None
+        self.stm = ShortTermMemory()  # 先以 fakeredis 保底
+        try:
+            import redis.asyncio as aioredis
+            import redis as redis_sync
+
+            # 同步 ping 验证 Redis 真实可用（asyncio.from_url 是惰性的）
+            probe = redis_sync.Redis.from_url(config.redis_url)
+            probe.ping()
+            probe.close()
+
+            self._redis_client = aioredis.from_url(config.redis_url)
+            self.stm = ShortTermMemory(client=self._redis_client)
+        except Exception:
+            logger.info("Redis not available — using fakeredis for STM")
 
         # LongTermMemory: 可选，初始化失败时设为 None
         self.ltm: Any = None  # Any = LongTermMemory | None (avoid import-only typing)
+        self._engine: Any = None
         try:
-            engine = create_async_engine(config.database_url)
-            session_factory = async_sessionmaker(engine, expire_on_commit=False)
+            self._engine = create_async_engine(config.database_url)
+            session_factory = async_sessionmaker(self._engine, expire_on_commit=False)
 
             import chromadb
 
@@ -138,3 +153,21 @@ class AgentMemoryPlugin:
         except Exception:
             logger.warning("get_history failed for thread %s", thread_id, exc_info=True)
             return []
+
+    # ── 资源清理 ──────────────────────────────────────
+
+    async def close(self) -> None:
+        """释放数据库引擎和 Redis 客户端连接。"""
+        # 1) Redis 客户端（真实 Redis 连接需要关闭）
+        if self._redis_client is not None:
+            try:
+                await self.stm.close()
+            except Exception:
+                logger.warning("STM close failed", exc_info=True)
+
+        # 2) SQLAlchemy 引擎
+        if self._engine is not None:
+            try:
+                await self._engine.dispose()
+            except Exception:
+                logger.warning("Engine dispose failed", exc_info=True)

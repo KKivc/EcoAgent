@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import time
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -47,20 +50,38 @@ class ShortTermMemory:
         key = f"session:{session_id}:messages"
         await self._client.ltrim(key, -max_messages, -1)
 
-    async def append(self, session_id: str, role: str, content: str) -> None:
-        """追加一条消息到会话历史。
+    async def append(self, session_id: str, role: str, content: str) -> str:
+        """追加一条消息到会话历史，并返回 msg_id。
+
+        msg_id 格式: ``{session_id}_{turn}_{uuid4().hex[:6]}``
+        消息以 JSON 格式存储，包含 ``msg_id``, ``role``, ``content``, ``timestamp``。
 
         Args:
             session_id: 会话 ID
             role: 角色（user/assistant/system）
             content: 消息内容
+
+        Returns:
+            新生成的消息 ID
         """
         key = f"session:{session_id}:messages"
-        payload = f"{role}{self.SEPARATOR}{content}"
+        # turn = 当前列表长度 + 1
+        turn = (await self._client.llen(key)) + 1
+        msg_id = f"{session_id}_{turn}_{uuid4().hex[:6]}"
+        payload = json.dumps(
+            {
+                "msg_id": msg_id,
+                "role": role,
+                "content": content,
+                "timestamp": time.time(),
+            },
+            ensure_ascii=False,
+        )
         await self._client.rpush(key, payload)
         await self.trim(session_id)  # 保留最近 20 条消息
+        return msg_id
 
-    async def get_history(self, session_id: str, limit: int = 10) -> list[dict[str, str]]:
+    async def get_history(self, session_id: str, limit: int = 10) -> list[dict[str, Any]]:
         """获取最近 N 条消息。
 
         Args:
@@ -68,7 +89,7 @@ class ShortTermMemory:
             limit: 返回最近 N 条消息，默认 10
 
         Returns:
-            [{"role": ..., "content": ...}, ...]
+            ``[{"msg_id": ..., "role": ..., "content": ..., "timestamp": ...}, ...]``
         """
         key = f"session:{session_id}:messages"
         total = await self._client.llen(key)
@@ -81,14 +102,25 @@ class ShortTermMemory:
         messages = []
         for item in raw:
             decoded = item.decode("utf-8") if isinstance(item, bytes) else item
-            role, sep, content = decoded.partition(self.SEPARATOR)
-            messages.append({"role": role, "content": content})
+            try:
+                messages.append(json.loads(decoded))
+            except (json.JSONDecodeError, KeyError):
+                # 回退兼容旧格式 role||content
+                role, sep, content = decoded.partition(self.SEPARATOR)
+                messages.append({"role": role, "content": content})
         return messages
 
     async def clear(self, session_id: str) -> None:
         """清除指定会话的所有消息。"""
         key = f"session:{session_id}:messages"
         await self._client.delete(key)
+
+    async def close(self) -> None:
+        """关闭底层 Redis 客户端连接（fakeredis 下安全无操作）。"""
+        try:
+            await self._client.aclose()
+        except Exception:
+            pass
 
 
 # ── LongTermMemory ──────────────────────────────────────

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 
 import chromadb
 import numpy as np
@@ -43,16 +44,20 @@ class TestShortTermMemory:
 
     @pytest.mark.asyncio
     async def test_append_and_get_history(self):
-        """append 一条消息后，get_history 返回该消息"""
+        """append 一条消息后，get_history 返回该消息（含 msg_id / timestamp）"""
         from ecoagent.infra.memory import ShortTermMemory
         from fakeredis import FakeAsyncRedis
 
         mem = ShortTermMemory(client=FakeAsyncRedis())
-        await mem.append("session_1", "user", "你好")
+        msg_id = await mem.append("session_1", "user", "你好")
         history = await mem.get_history("session_1")
 
         assert len(history) == 1
-        assert history[0] == {"role": "user", "content": "你好"}
+        entry = history[0]
+        assert entry["msg_id"] == msg_id
+        assert entry["role"] == "user"
+        assert entry["content"] == "你好"
+        assert isinstance(entry["timestamp"], float)
 
     @pytest.mark.asyncio
     async def test_get_history_empty(self):
@@ -76,8 +81,12 @@ class TestShortTermMemory:
 
         history = await mem.get_history("session_l", limit=3)
         assert len(history) == 3
-        assert history[0] == {"role": "user", "content": "msg_3"}
-        assert history[-1] == {"role": "user", "content": "msg_5"}
+        assert history[0]["content"] == "msg_3"
+        assert history[-1]["content"] == "msg_5"
+        # 每个条目都包含新字段
+        for entry in history:
+            assert "msg_id" in entry and isinstance(entry["msg_id"], str)
+            assert "timestamp" in entry and isinstance(entry["timestamp"], float)
 
     @pytest.mark.asyncio
     async def test_append_multiple_messages_maintains_order(self):
@@ -92,9 +101,9 @@ class TestShortTermMemory:
 
         history = await mem.get_history("session_o")
         assert len(history) == 3
-        assert history[0] == {"role": "user", "content": "第一条"}
-        assert history[1] == {"role": "assistant", "content": "回复一"}
-        assert history[2] == {"role": "user", "content": "第二条"}
+        assert history[0]["role"] == "user" and history[0]["content"] == "第一条"
+        assert history[1]["role"] == "assistant" and history[1]["content"] == "回复一"
+        assert history[2]["role"] == "user" and history[2]["content"] == "第二条"
 
     @pytest.mark.asyncio
     async def test_clear_removes_all_messages(self):
@@ -137,6 +146,53 @@ class TestShortTermMemory:
         history = await mem.get_history("auto")
         assert len(history) == 1
         assert history[0]["content"] == "auto_fallback"
+
+    # ── 4.6.1 增强: msg_id ─────────────────────────────
+
+    @pytest.mark.asyncio
+    async def test_append_returns_msg_id(self):
+        """append 返回 msg_id 字符串，格式为 {session}_{turn}_{hex}"""
+        from ecoagent.infra.memory import ShortTermMemory
+        from fakeredis import FakeAsyncRedis
+
+        mem = ShortTermMemory(client=FakeAsyncRedis())
+        msg_id = await mem.append("sess", "user", "你好")
+        assert isinstance(msg_id, str)
+        parts = msg_id.rsplit("_", 2)
+        assert len(parts) == 3, f"unexpected msg_id format: {msg_id}"
+        assert parts[0] == "sess"
+        assert parts[1].isdigit()
+        assert len(parts[2]) == 6
+
+    @pytest.mark.asyncio
+    async def test_append_msg_id_turn_increments(self):
+        """同一 session 每次 append 的 turn 部分递增"""
+        from ecoagent.infra.memory import ShortTermMemory
+        from fakeredis import FakeAsyncRedis
+
+        mem = ShortTermMemory(client=FakeAsyncRedis())
+        id1 = await mem.append("s_turn", "user", "a")
+        id2 = await mem.append("s_turn", "user", "b")
+        # msg_id = {session}_{turn}_{hex} — rsplit 取倒数第二段为 turn
+        turn1 = int(id1.rsplit("_", 2)[1])
+        turn2 = int(id2.rsplit("_", 2)[1])
+        assert turn2 == turn1 + 1
+
+    @pytest.mark.asyncio
+    async def test_append_stores_structured_data(self):
+        """存储的消息包含 msg_id / role / content / timestamp 字段"""
+        from ecoagent.infra.memory import ShortTermMemory
+        from fakeredis import FakeAsyncRedis
+
+        mem = ShortTermMemory(client=FakeAsyncRedis())
+        msg_id = await mem.append("s_struct", "user", "你好世界")
+        history = await mem.get_history("s_struct")
+        assert len(history) == 1
+        entry = history[0]
+        assert entry["msg_id"] == msg_id
+        assert entry["role"] == "user"
+        assert entry["content"] == "你好世界"
+        assert isinstance(entry["timestamp"], float)
 
 
 # ═══════════════════════════════════════════════════════════

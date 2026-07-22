@@ -88,8 +88,9 @@ class TestUploadDocument:
         import ecoagent.api.routes.kb as kb_routes
 
         monkeypatch.setattr(kb_routes, "UPLOAD_DIR", str(tmp_path))
+        monkeypatch.setattr(kb_routes, "MAX_UPLOAD_SIZE", 10)
 
-        oversized = b"x" * (11 * 1024 * 1024)
+        oversized = b"x" * 11
         with TestClient(app) as client:
             resp = client.post("/api/kb/upload", files={"file": ("large.md", oversized)})
         assert resp.status_code == 413
