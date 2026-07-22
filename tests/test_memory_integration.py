@@ -1,4 +1,4 @@
-"""测试 — MemoryPlugin：用户画像注入 + 事实搜索。"""
+"""测试 — MemoryPlugin：用户画像注入 + 事实搜索 + 会话保存。"""
 
 from __future__ import annotations
 
@@ -128,3 +128,66 @@ class TestAgentMemoryPlugin:
         results = await plugin.inject_facts(1, "测试")
 
         assert results == []
+
+
+# ── save_exchange / get_history ──────────────────────
+
+
+class TestMemoryPluginExchange:
+    """AgentMemoryPlugin — 对话保存 & 历史读取（基于 fakeredis）。"""
+
+    @pytest.mark.asyncio
+    async def test_save_and_get_history(self):
+        """保存一次对话 → get_history 正确返回。"""
+        from ecoagent.agent.memory_integration import AgentMemoryPlugin
+
+        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        await plugin.save_exchange("thread_1", "你好", "你好！请问有什么可以帮您的？")
+
+        history = await plugin.get_history("thread_1")
+
+        assert len(history) == 2
+        assert history[0] == {"role": "user", "content": "你好"}
+        assert history[1] == {"role": "assistant", "content": "你好！请问有什么可以帮您的？"}
+
+    @pytest.mark.asyncio
+    async def test_get_history_empty(self):
+        """无消息 → 返回空列表。"""
+        from ecoagent.agent.memory_integration import AgentMemoryPlugin
+
+        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        history = await plugin.get_history("nonexistent_thread")
+
+        assert history == []
+
+    @pytest.mark.asyncio
+    async def test_get_history_respects_limit(self):
+        """limit 参数限制返回最近 N 条消息。"""
+        from ecoagent.agent.memory_integration import AgentMemoryPlugin
+
+        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        for i in range(5):
+            await plugin.save_exchange(f"thread_l", f"msg_{i}", f"reply_{i}")
+
+        history = await plugin.get_history("thread_l", limit=2)
+
+        assert len(history) == 2
+        assert history[0] == {"role": "user", "content": "msg_4"}
+        assert history[-1] == {"role": "assistant", "content": "reply_4"}
+
+    @pytest.mark.asyncio
+    async def test_session_isolation(self):
+        """不同 thread_id 的数据互不干扰。"""
+        from ecoagent.agent.memory_integration import AgentMemoryPlugin
+
+        plugin = AgentMemoryPlugin(Config(database_url="sqlite+aiosqlite://"))
+        await plugin.save_exchange("t_a", "A说", "回复A")
+        await plugin.save_exchange("t_b", "B说", "回复B")
+
+        hist_a = await plugin.get_history("t_a")
+        hist_b = await plugin.get_history("t_b")
+
+        assert len(hist_a) == 2
+        assert hist_a[0]["content"] == "A说"
+        assert len(hist_b) == 2
+        assert hist_b[0]["content"] == "B说"
