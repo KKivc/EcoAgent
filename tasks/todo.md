@@ -74,13 +74,13 @@ uv run pytest tests/test_api_main.py -x -v
 **测试策略:** 1 个测试文件，mock graph + mock LLM，测输入校验、超时、并发锁。
 
 **Acceptance criteria:**
-- [ ] `ecoagent/api/schemas.py` 创建，Pydantic v2 模型：
+- [x] `ecoagent/api/schemas.py` 创建，Pydantic v2 模型：
   - `class ChatRequest(BaseModel): message: str = Field(..., min_length=1); thread_id: str | None = None`
   - `class ChatResponse(BaseModel): response: str; thread_id: str`
   - `class ErrorResponse(BaseModel): detail: str; code: str = "UNKNOWN"`
   - `class ChatHistoryResponse(BaseModel): thread_id: str; messages: list[MessageItem]`
   - `class MessageItem(BaseModel): role: str; content: str`
-- [ ] `ecoagent/api/routes/chat.py` 创建，实现 `router = APIRouter(prefix="/chat")`：
+- [x] `ecoagent/api/routes/chat.py` 创建，实现 `router = APIRouter(prefix="/chat")`：
   - `POST /` — `chat_handler(request: ChatRequest, db=Depends(get_db), graph=Depends(get_graph), llm=Depends(get_llm_client), trace_store=Depends(get_trace_store), settings=Depends(get_settings))`
     - thread_id 为 None 时生成 `uuid4().hex[:12]`
     - 创建 tool_registry: `create_tool_registry(db)`
@@ -91,10 +91,10 @@ uv run pytest tests/test_api_main.py -x -v
     - 保存 trace 到 trace_store
     - 返回 ChatResponse
   - `GET /history/{thread_id}` — 从 graph checkpoint 加载该 thread_id 最近的 messages
-- [ ] 同 thread_id 并发保护：
+- [x] 同 thread_id 并发保护：
   - `_thread_locks: dict[str, asyncio.Lock]` + 60s 超时
   - 请求结束后清理锁（`_thread_locks.pop(thread_id, None)`）
-- [ ] `tests/test_api_chat.py` 创建：
+- [x] `tests/test_api_chat.py` 创建：
   - `test_chat_empty_message_returns_400` — 空 message → 422（Pydantic）→ 处理为 400
   - `test_chat_valid_message_returns_200` — 正常消息 → 200
   - `test_chat_without_thread_id_generates_new` — 无 thread_id → 服务端生成
@@ -151,6 +151,12 @@ uv run pytest tests/test_api_metrics.py -x -v
 
 **Description:** 文档上传/列表/删除 API。
 **测试策略:** 1 个测试文件，mock KBRAG，用 tmp_path 模拟文件操作。
+
+**⚠️ 前置条件：先修复 KBRAG 基础设施并发安全**
+- `KBRAG.ingest_document()` 同步方法 → 改为 async，直接使用 `await` 而不是 `_run_async()` 线程桥接
+- `VectorStore.add_documents()` 加 `asyncio.Lock`（ChromaDB 写入不安全）
+- `_run_async()` 的 `ThreadPoolExecutor(max_workers=1)` 替换为 `asyncio.to_thread()` 或共享线程池
+- `Retriever.invalidate_cache()` 原子方法加锁，替代直接写 `_bm25 = None`
 
 **Acceptance criteria:**
 - [ ] `ecoagent/api/routes/kb.py` 创建，实现 `router = APIRouter(prefix="/kb")`：
