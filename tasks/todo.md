@@ -159,7 +159,7 @@ uv run pytest tests/test_api_metrics.py -x -v
 - `Retriever.invalidate_cache()` 原子方法加锁，替代直接写 `_bm25 = None`
 
 **Acceptance criteria:**
-- [ ] `ecoagent/api/routes/kb.py` 创建，实现 `router = APIRouter(prefix="/kb")`：
+- [x] `ecoagent/api/routes/kb.py` 创建，实现 `router = APIRouter(prefix="/kb")`：
   - `POST /upload` — 接受 `UploadFile`：
     - 校验文件扩展名 `{".md", ".pdf", ".docx", ".txt"}` 否则 400
     - 校验文件大小 ≤ 10MB（`len(file.read())`）否则 413
@@ -169,7 +169,7 @@ uv run pytest tests/test_api_metrics.py -x -v
     - 返回 UploadResponse
   - `GET /documents` — 列出 data/uploads/ 下文件元信息，返回 DocumentListResponse
   - `DELETE /documents/{filename}` — 路径穿越校验 → 删除文件 → 调用 VectorStore 删除对应 chunks → 204
-- [ ] `tests/test_api_kb.py` 创建：
+- [x] `tests/test_api_kb.py` 创建：
   - `test_upload_invalid_extension_returns_400` — .exe → 400
   - `test_upload_too_large_returns_413` — 超 10MB → 413
   - `test_upload_path_traversal_returns_400` — `../../etc/passwd` → 400
