@@ -17,13 +17,10 @@ Plan-04 目标：搭建 REST API 和 Web UI，使 EcoAgent 可通过浏览器访
 ```
 4.1 ──→ 4.2 ──→ 4.3
 4.1 ──→ 4.4
-4.1 ──→ 4.5
-4.6 ──→ 4.2
-4.2 ──→ 4.7
-4.3 ──→ 4.8
-4.4 ──→ 4.9
-4.5 ──→ 4.10
-4.7, 4.8, 4.9, 4.10 ──→ 4.11
+4.2 ──→ 4.5
+4.3 ──→ 4.6
+4.4 ──→ 4.7
+4.5, 4.6, 4.7 ──→ 4.8
 ```
 
 ---
@@ -189,70 +186,28 @@ uv run pytest tests/test_api_kb.py -x -v
 
 ---
 
-## Task 4.5: Settings API
-
-**Description:** 运行时配置查看/更新 API。
-**测试策略:** 2 个测试文件 — RuntimeSettings 单元测试 + API 端点测试。
-
-**Acceptance criteria:**
-- [ ] `ecoagent/infra/settings.py` 创建，实现 `RuntimeSettings` 类：
-  - `_overrides: dict[str, str]` 覆盖层
-  - `get(key)` → `overrides.get(key) or os.getenv(key, default)`
-  - `set(key, value)` → 校验白名单 + 值范围 → 写入 overrides
-  - `ALLOWLIST = {"llm_model", "llm_temperature", "top_k", "retrieval_mode"}`
-  - `SENSITIVE_PATTERNS = ["KEY", "PASSWORD", "SECRET", "TOKEN", "URI"]`
-  - `get_all()` → 返回所有可配置项（非敏感）
-- [ ] `ecoagent/api/routes/settings.py` 创建，实现 `router = APIRouter(prefix="/settings")`：
-  - `GET /` — `settings.get_all()` → 200 + SettingsResponse
-  - `PUT /` — 接受 SettingsUpdateRequest:
-    - 遍历更新字段，敏感字段跳过 → 返回 `updated_fields` + `rejected_fields`
-- [ ] `tests/test_settings.py` 创建（单元测试）：
-  - `test_get_returns_override_over_env` — 覆盖层优先于环境变量
-  - `test_set_allowlisted_key` — 白名单字段可写入
-  - `test_set_rejected_key_raises` — 敏感字段拒绝
-  - `test_set_invalid_temperature_raises` — temperature > 1.0 拒绝
-  - `test_get_all_omits_sensitive` — get_all() 不暴露敏感字段
-- [ ] `tests/test_api_settings.py` 创建：
-  - `test_get_settings_returns_200` — 正常读取
-  - `test_update_settings_returns_200` — 正常更新
-  - `test_update_sensitive_field_returns_400` — 敏感字段拒绝
-
-**Verification:**
-```bash
-uv run pytest tests/test_settings.py -x -v
-uv run pytest tests/test_api_settings.py -x -v
-```
-
-**Files likely touched:**
-- `ecoagent/infra/settings.py` — 新建
-- `ecoagent/api/routes/settings.py` — 新建
-- `tests/test_settings.py` — 新建
-- `tests/test_api_settings.py` — 新建
-
----
-
-## Task 4.6: Memory → Agent 注入
+## Task 4.5: Memory → Agent 注入
 
 **Description:** 将 ShortTermMemory/LongTermMemory 注入 Agent 执行流。
 **测试策略:** 1 个测试文件，mock MemoryPlugin，测注入逻辑而非 Redis/ChromaDB I/O。
 
 **Acceptance criteria:**
-- [ ] `ecoagent/agent/memory_integration.py` 创建，实现 `AgentMemoryPlugin`：
-  - `__init__(config: Config)` — 创建 ShortTermMemory（Redis/fakeredis 自动降级）和 LongTermMemory（可选）
-  - `async inject_user_profile(user_id: int) → str | None` — 从 LongTermMemory 加载 user profile，格式化为 "用户信息：{name}，等级：{level}"；用户不存在返回 None
-  - `async inject_facts(user_id: int, query: str) → list[str]` — 从 LongTermMemory 搜索用户相关事实
-  - `async save_exchange(thread_id: str, user_msg: str, assistant_msg: str)` — 保存一次对话到 ShortTermMemory
-  - `async get_history(thread_id: str, limit: int=10) → list[dict]` — 从 ShortTermMemory 读取最近对话
-  - 所有方法异常保护：任何异常 → log warning + 返回 None/空列表（不阻塞主流程）
-- [ ] `ecoagent/api/routes/chat.py` 集成 MemoryPlugin：
-  - chat 前调用 `memory.inject_user_profile(user_id)`，如果返回非空，将用户画像信息作为 system 消息注入到 init_state 前面
-  - chat 后调用 `memory.save_exchange(thread_id, user_input, response)` 保存到 ShortTermMemory
-  - memory 不可用时（None）跳过
-- [ ] `tests/test_memory_integration.py` 创建：
-  - `test_inject_profile_existing_user` — 有 user profile → 返回格式化文本
-  - `test_inject_profile_nonexistent_user` — 无 user → 返回 None
-  - `test_save_and_get_history` — 保存后读取 → 正确返回
-  - `test_all_methods_graceful_on_failure` — mock 异常 → 降级全通过
+- [x] `ecoagent/agent/memory_integration.py` 创建，实现 `AgentMemoryPlugin`：
+  - [x] `__init__(config: Config)` — 创建 ShortTermMemory（Redis/fakeredis 自动降级）和 LongTermMemory（可选）
+  - [x] `async inject_user_profile(user_id: int) → str | None` — 从 LongTermMemory 加载 user profile，格式化为 "用户信息：{name}，等级：{level}"；用户不存在返回 None
+  - [x] `async inject_facts(user_id: int, query: str) → list[str]` — 从 LongTermMemory 搜索用户相关事实
+  - [x] `async save_exchange(thread_id: str, user_msg: str, assistant_msg: str)` — 保存一次对话到 ShortTermMemory
+  - [x] `async get_history(thread_id: str, limit: int=10) → list[dict]` — 从 ShortTermMemory 读取最近对话
+  - [x] 所有方法异常保护：任何异常 → log warning + 返回 None/空列表（不阻塞主流程）
+- [x] `ecoagent/api/routes/chat.py` 集成 MemoryPlugin：
+  - [x] chat 前调用 `memory.inject_user_profile(user_id)`，如果返回非空，将用户画像信息作为 system 消息注入到 init_state 前面
+  - [x] chat 后调用 `memory.save_exchange(thread_id, user_input, response)` 保存到 ShortTermMemory
+  - [x] memory 不可用时（None）跳过
+- [x] `tests/test_memory_integration.py` 创建：
+  - [x] `test_inject_profile_existing_user` — 有 user profile → 返回格式化文本
+  - [x] `test_inject_profile_nonexistent_user` — 无 user → 返回 None
+  - [x] `test_save_and_get_history` — 保存后读取 → 正确返回
+  - [x] `test_all_methods_graceful_on_failure` — mock 异常 → 降级全通过
 
 **Verification:**
 ```bash
@@ -268,15 +223,15 @@ uv run pytest tests/test_api_chat.py -x -v
 
 ---
 
-### Checkpoint: After Tasks 4.1–4.6 (API 层完成)
-- [ ] `uv run pytest tests/test_api_*.py tests/test_settings.py tests/test_memory_integration.py -x -v` 全部通过
+### Checkpoint: After Tasks 4.1–4.5 (API 层完成)
+- [x] `uv run pytest tests/test_api_*.py tests/test_memory_integration.py -x -v` 全部通过
 - [ ] `uv run uvicorn ecoagent.api.main:app` 启动正常（不报错）
 - [ ] `curl http://localhost:8000/health` 返回 `{"status": "ok"}`
 - [ ] `curl -X POST http://localhost:8000/api/chat -H "Content-Type: application/json" -d '{"message":"你好"}'` 返回回复
 
 ---
 
-## Task 4.7: Streamlit Chat UI
+## Task 4.6: Streamlit Chat UI
 
 **Description:** 主对话页面 + Live Dissect Agent 推理展示。
 **测试策略:** 手动测试 checklist（Streamlit 不适合自动化）；API Client 层 1 个紧凑测试文件。
@@ -292,8 +247,6 @@ uv run pytest tests/test_api_chat.py -x -v
   - `async upload_document(file) → dict`
   - `async list_documents() → list`
   - `async delete_document(filename) → None`
-  - `async get_settings() → dict`
-  - `async update_settings(updates) → dict`
   - `health_check() → bool`
   - 调用失败时返回 None（UI 层处理空状态）
 - [ ] `ui/Home.py` 创建，Streamlit 主页面：
@@ -358,7 +311,7 @@ uv run streamlit run ui/Home.py                # 手动验证
 
 ---
 
-## Task 4.8: Streamlit Trace Dashboard
+## Task 4.7: Streamlit Trace Dashboard
 
 **Description:** Trace 可视化页面。
 **测试策略:** 手动测试。
@@ -399,7 +352,7 @@ uv run streamlit run ui/Home.py  # 导航到 Trace Dashboard
 
 ---
 
-## Task 4.9: Streamlit KB UI
+## Task 4.8: Streamlit KB UI
 
 **Description:** 知识库管理页面。
 **测试策略:** 手动测试。
@@ -443,50 +396,7 @@ uv run streamlit run ui/Home.py  # 导航到 Knowledge Base
 
 ---
 
-## Task 4.10: Streamlit Settings UI
-
-**Description:** 配置编辑页面。
-**测试策略:** 手动测试。
-
-**Acceptance criteria:**
-- [ ] `ui/pages/04_Settings.py` 创建：
-  - **配置表单**:
-    - LLM 模型: `st.text_input`（默认值从 GET /api/settings 加载）
-    - 温度: `st.slider(0.0, 1.0, 0.7)` 
-    - Top-K: `st.number_input(1, 20, 5)`
-    - 检索模式: `st.selectbox(["hybrid", "vector"])`
-    - 保存按钮: PUT /api/settings → 成功 toast / 失败 error
-  - **系统状态面板**:
-    - 数据库: ✅/❌
-    - Redis: ✅/❌
-    - Neo4j: ✅/❌
-    - ChromaDB: ✅/❌
-    - LLM API: ✅/❌
-    - 状态只读（仅展示）
-  - **关于信息**:
-    - 项目版本: 0.1.0
-    - 上次重启时间: 从 lifespan 记录
-
-**手动测试 checklist:**
-```
-[ ] 页面加载，看到当前配置值
-[ ] 修改温度到 0.5，保存，看到成功提示
-[ ] 修改 LLM 模型名，保存，成功
-[ ] 刷新页面，配置值保持（RuntimeSettings 内存覆盖）
-[ ] 系统状态面板显示各组件状态
-```
-
-**Verification:**
-```bash
-uv run streamlit run ui/Home.py  # 导航到 Settings
-```
-
-**Files likely touched:**
-- `ui/pages/04_Settings.py` — 新建
-
----
-
-## Task 4.11: 全量回归 + 文档
+## Task 4.9: 全量回归 + 文档
 
 **Description:** 回归测试、代码格式化、spec/todo 更新、README。
 **测试策略:** 自动化验证。
@@ -500,7 +410,6 @@ uv run streamlit run ui/Home.py  # 导航到 Settings
   - Streamlit Chat UI ✅
   - Trace Dashboard ✅
   - KB Management UI ✅
-  - Settings UI ✅
   - Memory 注入 ✅
   - 目录结构图更新（api/ + ui/ 目录）
 - [ ] `tasks/todo.md` 所有 Plan-04 task 标记 ✅
@@ -518,7 +427,6 @@ uv run streamlit run ui/Home.py  # 导航到 Settings
   - [ ] 对话测试：输入 "给我推荐手机" → 看到商品搜索结果 + Live Dissect Worker 步骤
   - [ ] Trace Dashboard：看到对话 trace，展开步骤详情
   - [ ] KB 上传：上传一个 .md 文件，成功入库
-  - [ ] Settings：修改温度，保存成功
 
 **Verification:**
 ```bash
@@ -543,11 +451,9 @@ uv run ruff format . --check
 | test_api_trace.py | 单元 | mock trace_store | ~30 |
 | test_api_metrics.py | 单元 | mock trace_store + parametrize | ~40 |
 | test_api_kb.py | 单元 | mock KBRAG + tmp_path | ~70 |
-| test_api_settings.py | 单元 | mock RuntimeSettings | ~30 |
-| test_settings.py | 单元 | RuntimeSettings 直接构造 | ~40 |
 | test_memory_integration.py | 单元 | mock MemoryPlugin | ~40 |
 | test_api_client.py | 单元 | mock httpx | ~30 |
-| **合计** | | | **~390** |
+| **合计** | | | **~320** |
 
 - UI 渲染不写自动化测试（Streamlit 框架限制）
 - 每个测试文件 1 个 fixture 复用
@@ -567,8 +473,6 @@ ecoagent/api/routes/chat.py
 ecoagent/api/routes/trace.py
 ecoagent/api/routes/metrics.py
 ecoagent/api/routes/kb.py
-ecoagent/api/routes/settings.py
-ecoagent/infra/settings.py
 ecoagent/agent/memory_integration.py
 ui/__init__.py
 ui/pages/__init__.py
@@ -576,7 +480,6 @@ ui/api_client.py
 ui/Home.py
 ui/pages/01_Trace_Dashboard.py
 ui/pages/03_Knowledge_Base.py
-ui/pages/04_Settings.py
 README.md
 ```
 
