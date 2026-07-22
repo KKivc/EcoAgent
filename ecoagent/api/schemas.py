@@ -49,3 +49,29 @@ class MetricsResponse(BaseModel):
     p95_latency_ms: float = 0.0
     worker_call_counts: dict[str, int] = {}
     error_count: int = 0
+
+
+# ── KB ────────────────────────────────────────────────────
+
+
+class UploadResponse(BaseModel):
+    """文档上传响应。"""
+
+    filename: str
+    chunk_count: int
+    message: str = ""
+
+
+class DocumentItem(BaseModel):
+    """文档元信息。"""
+
+    filename: str
+    size_bytes: int
+    last_modified: str  # ISO 8601
+
+
+class DocumentListResponse(BaseModel):
+    """文档列表响应。"""
+
+    documents: list[DocumentItem]
+    total: int
