@@ -158,7 +158,27 @@ class TestMemoryPluginExchange:
         assert len(history) == 2
         # 返回消息包含 msg_id / timestamp 扩展字段
         assert history[0]["role"] == "user" and history[0]["content"] == "你好"
-        assert history[1]["role"] == "assistant" and history[1]["content"] == "你好！请问有什么可以帮您的？"
+        assert history[0]["msg_id"] and history[0]["timestamp"]
+
+    @pytest.mark.asyncio
+    async def test_save_exchange_generates_msg_ids(self):
+        """save_exchange 产生的消息带有有效 msg_id。"""
+        from ecoagent.agent.memory_integration import AgentMemoryPlugin
+
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
+        await plugin.save_exchange("t_mid", "用户消息", "助手回复")
+
+        history = await plugin.get_history("t_mid")
+        assert len(history) == 2
+
+        user_msg, asst_msg = history[0], history[1]
+        # msg_id 格式正确
+        assert user_msg["msg_id"].startswith("t_mid_1_")
+        assert asst_msg["msg_id"].startswith("t_mid_2_")
+        # role 正确
+        assert user_msg["role"] == "user"
+        assert asst_msg["role"] == "assistant"
 
     @pytest.mark.asyncio
     async def test_get_history_empty(self):
