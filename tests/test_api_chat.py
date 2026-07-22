@@ -1,7 +1,8 @@
-"""Chat API 集成测试 — Slice 2: POST /api/chat 基础流程。"""
+"""Chat API 集成测试。"""
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
@@ -83,3 +84,33 @@ class TestChatEndpoint:
             resp = client.post("/api/chat", json={"message": "hi", "thread_id": "my-test-id"})
         assert resp.status_code == 200
         assert resp.json()["thread_id"] == "my-test-id"
+
+    def test_chat_timeout_returns_504(self, mock_deps):
+        """graph.ainvoke 超时 → 504。"""
+        mock_deps["mock_graph"].ainvoke = AsyncMock(
+            side_effect=asyncio.TimeoutError("simulated timeout")
+        )
+        with TestClient(app) as client:
+            resp = client.post("/api/chat", json={"message": "hi"})
+        assert resp.status_code == 504
+        body = resp.json()
+        assert "timed out" in body.get("detail", "").lower()
+
+    def test_chat_trace_stored(self, mock_deps):
+        """请求完成后，trace_store 应包含该 thread_id 的记录。"""
+        with TestClient(app) as client:
+            resp = client.post("/api/chat", json={"message": "hello"})
+        assert resp.status_code == 200
+        thread_id = resp.json()["thread_id"]
+        assert thread_id in mock_deps["trace_store"]
+        assert "result" in mock_deps["trace_store"][thread_id]
+
+    def test_chat_different_threads_isolated(self, mock_deps):
+        """不同 thread_id 的请求应互不干扰。"""
+        with TestClient(app) as client:
+            r1 = client.post("/api/chat", json={"message": "a", "thread_id": "t1"})
+            r2 = client.post("/api/chat", json={"message": "b", "thread_id": "t2"})
+        assert r1.status_code == 200
+        assert r2.status_code == 200
+        assert r1.json()["thread_id"] == "t1"
+        assert r2.json()["thread_id"] == "t2"
