@@ -17,11 +17,19 @@ EXTRACT_SYSTEM_PROMPT = _read_prompt("extract_system")
 ROUTING_SYSTEM_PROMPT = _read_prompt("router")
 """System prompt for Supervisor intent routing."""
 
-SYNTHESIZE_PROMPT = _read_prompt("synthesize")
-"""System prompt for Supervisor response synthesis."""
+_SYNTHESIZE_RAW = _read_prompt("synthesize")
+"""Raw content of synthesize.md (two sections separated by ---)."""
+
+_sections = _SYNTHESIZE_RAW.split("\n---\n")
+SYNTHESIZE_PROMPT = _sections[0]
+"""System prompt for Supervisor response synthesis (multi-worker)."""
+
+GENERAL_PROMPT = _sections[1] if len(_sections) > 1 else ""
+"""System prompt for general (chitchat/greeting) intent."""
 
 __all__ = [
     "EXTRACT_SYSTEM_PROMPT",
     "ROUTING_SYSTEM_PROMPT",
     "SYNTHESIZE_PROMPT",
+    "GENERAL_PROMPT",
 ]

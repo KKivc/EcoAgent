@@ -48,7 +48,6 @@ async def get_metrics(
     latencies: list[float] = []
     worker_call_counts: dict[str, int] = {}
     error_count = 0
-    total_tokens = 0
 
     for trace in traces:
         # Latency
@@ -56,28 +55,26 @@ async def get_metrics(
         if lat:
             latencies.append(float(lat))
 
-        # Worker calls & errors
+        # Worker calls
         worker_results = trace.get("result", {}).get("worker_results", {})
         for name, info in worker_results.items():
             if isinstance(info, dict):
                 worker_call_counts[name] = worker_call_counts.get(name, 0) + 1
-                if info.get("error"):
-                    error_count += 1
 
-        # Tokens
-        token_count = trace.get("token_count", 0) or 0
-        total_tokens += token_count
+        # Error count: 按 trace 去重（一个 trace 有任意 Worker 报错就算 1 次）
+        if any(
+            isinstance(info, dict) and info.get("error")
+            for info in worker_results.values()
+        ):
+            error_count += 1
 
     avg_latency = sum(latencies) / len(latencies) if latencies else 0.0
     p95_latency = _p95(latencies) if latencies else 0.0
-    avg_tokens = total_tokens / total_calls if total_calls else 0.0
 
     return MetricsResponse(
         total_calls=total_calls,
         avg_latency_ms=round(avg_latency, 2),
         p95_latency_ms=round(p95_latency, 2),
-        total_tokens=total_tokens,
-        avg_tokens_per_call=round(avg_tokens, 2),
         worker_call_counts=worker_call_counts,
         error_count=error_count,
     )

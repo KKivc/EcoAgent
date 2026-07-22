@@ -1,4 +1,5 @@
 """BaseWorkerAgent — 抽象基类与数据模型。"""
+
 from __future__ import annotations
 
 import asyncio
@@ -111,8 +112,7 @@ class BaseWorkerAgent(ABC):
 
         # 3. 准备 OpenAI 工具定义
         openai_tools = [
-            t for t in tool_reg.list_openai_tools()
-            if t["function"]["name"] in self.available_tools
+            t for t in tool_reg.list_openai_tools() if t["function"]["name"] in self.available_tools
         ]
 
         # 4. 初始化消息列表
@@ -138,12 +138,14 @@ class BaseWorkerAgent(ABC):
                     trace_steps=trace_steps,
                 )
 
-            trace_steps.append({
-                "round": round_idx,
-                "type": "llm_call",
-                "tool_calls": bool(response.tool_calls),
-                "finish_reason": response.finish_reason,
-            })
+            trace_steps.append(
+                {
+                    "round": round_idx,
+                    "type": "llm_call",
+                    "tool_calls": bool(response.tool_calls),
+                    "finish_reason": response.finish_reason,
+                }
+            )
 
             # 5a. 无 tool_calls → 最终回复
             if not response.tool_calls:
@@ -151,18 +153,20 @@ class BaseWorkerAgent(ABC):
                 break
 
             # 5b. 有 tool_calls → 添加 assistant 消息并执行工具
-            all_messages.append(Message(
-                role="assistant",
-                content=response.content,
-                tool_calls=[
-                    {
-                        "id": tc.id,
-                        "type": tc.type,
-                        "function": tc.function,
-                    }
-                    for tc in response.tool_calls
-                ],
-            ))
+            all_messages.append(
+                Message(
+                    role="assistant",
+                    content=response.content,
+                    tool_calls=[
+                        {
+                            "id": tc.id,
+                            "type": tc.type,
+                            "function": tc.function,
+                        }
+                        for tc in response.tool_calls
+                    ],
+                )
+            )
 
             for tc in response.tool_calls:
                 fn_info = tc.function or {}
@@ -176,12 +180,14 @@ class BaseWorkerAgent(ABC):
                     kwargs = {}
 
                 # 执行工具（带超时）
-                trace_steps.append({
-                    "round": round_idx,
-                    "type": "tool_execution",
-                    "tool": fn_name,
-                    "arguments": kwargs,
-                })
+                trace_steps.append(
+                    {
+                        "round": round_idx,
+                        "type": "tool_execution",
+                        "tool": fn_name,
+                        "arguments": kwargs,
+                    }
+                )
 
                 try:
                     result = await asyncio.wait_for(
@@ -193,17 +199,21 @@ class BaseWorkerAgent(ABC):
                 except Exception as e:
                     result = f"工具 '{fn_name}' 执行错误: {e}"
 
-                all_messages.append(Message(
-                    role="tool",
-                    content=str(result),
-                    tool_call_id=tc.id,
-                ))
+                all_messages.append(
+                    Message(
+                        role="tool",
+                        content=str(result),
+                        tool_call_id=tc.id,
+                    )
+                )
 
-                trace_steps.append({
-                    "round": round_idx,
-                    "type": "tool_result",
-                    "tool": fn_name,
-                })
+                trace_steps.append(
+                    {
+                        "round": round_idx,
+                        "type": "tool_result",
+                        "tool": fn_name,
+                    }
+                )
 
         else:
             # 循环正常结束（达到 MAX_REACT_ROUNDS 未 break）

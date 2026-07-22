@@ -97,6 +97,19 @@ class Retriever:
                 "Retriever: added %d chunks (total: %d)", len(chunks), len(self._bm25_chunks)
             )
 
+    def invalidate_cache(self) -> None:
+        """原子失效 BM25 缓存。
+
+        下次调用 :meth:`hybrid` 时，BM25 索引会被从 VectorStore 自动重建。
+        用于文档入库后通知 Retriever 数据已更新。
+
+        Thread-safe: 使用 ``_lock`` 保护状态变更。
+        """
+        with self._lock:
+            self._bm25 = None
+            self._bm25_chunks = []
+            logger.debug("Retriever: BM25 cache invalidated")
+
     def hybrid(self, query: str, top_k: int = 5) -> list[dict]:
         """混合检索：向量 + BM25 → RRF → (可选) Reranker。
 

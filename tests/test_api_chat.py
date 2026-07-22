@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from ecoagent.api.deps import get_graph, get_llm_client, get_settings, get_trace_store
+from ecoagent.api.deps import get_db, get_graph, get_llm_client, get_settings, get_trace_store
 from ecoagent.api.main import app
 
 
@@ -34,6 +34,7 @@ def mock_deps():
         get_llm_client: lambda: mock_llm,
         get_trace_store: lambda: trace_store,
         get_settings: lambda: mock_settings,
+        get_db: lambda: AsyncMock(),
     }
     app.dependency_overrides.update(overrides)
 

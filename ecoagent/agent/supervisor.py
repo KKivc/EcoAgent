@@ -1,4 +1,4 @@
-"""Supervisor 路由 Node — 两层路由（Level 1 规则 + Level 2 LLM）"""
+"""Supervisor 路由 Node — LLM 意图路由分类"""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from langchain_core.messages import BaseMessage as LangChainBaseMessage
 from ecoagent.agent.state import SupervisorState
 from ecoagent.infra.llm import LLMClient, Message
 from ecoagent.infra.prompts import ROUTING_SYSTEM_PROMPT
-from ecoagent.infra.router_rules import apply_rules, build_rules, RoutingMatch
 
 
 def _format_chat_history(messages: list[LangChainBaseMessage]) -> str:
@@ -47,7 +46,8 @@ def _parse_routing_response(content: str) -> tuple[str, list[str] | None]:
         return "general", None
 
     # 尝试从 JSON 代码块中提取
-    json_match = re.search(r"\{[^}]+\}", content.strip())
+    # 使用 DOTALL 使 . 能匹配换行，贪婪匹配取第一个 { 到最后一个 }
+    json_match = re.search(r"\{.*?\}", content.strip(), re.DOTALL)
     if not json_match:
         # 尝试纯文本回退（简化版关键字匹配）
         text = content.strip().lower()
@@ -94,9 +94,8 @@ async def route_intent(
     user_input = _extract_last_user_input(messages)
     history_text = _format_chat_history(chat_history[:-1]) if len(chat_history) > 1 else "(无历史)"
 
-    prompt = (
-        ROUTING_SYSTEM_PROMPT.replace("{chat_history}", history_text)
-        .replace("{user_input}", user_input)
+    prompt = ROUTING_SYSTEM_PROMPT.replace("{chat_history}", history_text).replace(
+        "{user_input}", user_input
     )
 
     infra_messages = [Message(role="user", content=prompt)]
@@ -117,9 +116,7 @@ def supervisor_routing_node(
 ) -> Any:
     """创建 Supervisor 路由 Node 的工厂函数。
 
-    两层路由：
-    - Level 1：规则匹配（问候/关键词/正则），零 LLM
-    - Level 2：LLM 路由（仅当 Level 1 无明确匹配时）
+    调用 LLM 对用户输入进行意图分类（product/order/policy/mixed/general）。
 
     Args:
         llm_client: LLM 客户端。
@@ -141,25 +138,7 @@ def supervisor_routing_node(
                 "times": state.get("times", 0),
             }
 
-        # ── 提取用户输入 ──
-        user_input = _extract_last_user_input(messages)
-
-        # ── Level 1：规则匹配（零 LLM） ──
-        rule_match: RoutingMatch | None = apply_rules(user_input, build_rules())
-        if rule_match:
-            decision = rule_match.decision
-            update: dict[str, Any] = {
-                "routing_decision": decision,
-                "plan": None,
-                "times": state.get("times", 0) + 1,
-            }
-            if decision in ("product", "order", "policy", "mixed"):
-                update["current_phase"] = "executing"
-            else:
-                update["current_phase"] = "synthesizing"
-            return update
-
-        # ── Level 2：LLM 路由 ──
+        # ── LLM 路由 ──
         decision, new_plan = await route_intent(messages, llm_client)
 
         update = {

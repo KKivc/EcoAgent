@@ -239,4 +239,4 @@ async def test_cancel_order_concurrent(seeded_session_factory):
     assert len(successes) == 1, f"期望 1 个成功，实际 {len(successes)}"
     assert len(failures) == 1, f"期望 1 个失败，实际 {len(failures)}"
     assert "已成功" in successes[0][1]
-    assert "不可取消" in failures[0][1] or "状态已变更" in failures[0][1]
+    assert "不可取消" in failures[0][1]

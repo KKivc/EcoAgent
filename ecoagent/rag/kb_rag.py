@@ -192,10 +192,8 @@ class KBRAG:
             relation_count = len(relations)
 
         # Step 5: Invalidate retriever BM25 cache
-        # 清空缓存，确保下次查询从 VectorStore 拉取最新数据重建。
         if self.retriever is not None:
-            self.retriever._bm25 = None
-            self.retriever._bm25_chunks = []
+            self.retriever.invalidate_cache()
 
         logger.info(
             "Ingested %s: %d chunks (%d stored), %d entities, %d relations",

@@ -10,6 +10,7 @@ from langgraph.graph import END, StateGraph
 from ecoagent.agent.state import SupervisorState
 from ecoagent.agent.supervisor import supervisor_routing_node
 from ecoagent.infra.llm import LLMClient, Message
+from ecoagent.infra.prompts import GENERAL_PROMPT
 
 
 # ── 条件路由工厂 ───────────────────────────────────
@@ -182,7 +183,7 @@ async def _synthesize(
             response_text = await _llm_synthesize(worker_results, state, llm_client)
         else:
             single = next(iter(valid.values()))
-            response_text = single.get("response", "")
+            response_text = single.get("response", "") or "(暂未获取到相关信息)"
     else:
         # general 意图：无 Worker 被调度，LLM 根据对话历史自然回复
         if llm_client:
@@ -194,20 +195,14 @@ async def _synthesize(
                 content = m.content or "" if hasattr(m, "content") else ""
                 if content:
                     contexts.append(f"{role}: {content}")
-            prompt = "\n".join(
-                [
-                    "你是一个友好的电商客服助手。请根据对话历史自然回复用户。",
-                    "回复要简短、友好、口语化。不要提及你是 AI。",
-                    "",
-                    *contexts,
-                ]
-            )
+            chat_history = "\n".join(contexts) if contexts else "(无历史)"
+            prompt = GENERAL_PROMPT.replace("{chat_history}", chat_history)
             try:
                 msg = Message(role="user", content=prompt)
                 response = await llm_client.chat(messages=[msg])
                 response_text = response.content or ""
             except Exception:
-                response_text = ""
+                response_text = "您好！请问有什么可以帮您的？"
         else:
             response_text = ""
 
@@ -253,7 +248,11 @@ async def _llm_synthesize(
 
 
 async def _plan_dispatch(state: SupervisorState) -> dict[str, Any]:
-    """Plan Dispatch 节点 — 从 plan 队列弹出下一个 Worker。"""
+    """
+    Plan Dispatch 节点 — 从 plan 队列弹出下一个 Worker。
+    触发条件：路由后首次走 ，routing_decision == "mixed" 且 plan 非空
+    触发条件：Worker 执行完了，检查 plan 队列发现还有剩余
+    """
     plan = state.get("plan") or []
 
     if not plan:
@@ -293,7 +292,7 @@ def build_supervisor_graph(
     # ── 获取已注册 Worker 名称 ──
     worker_names: set[str] = set()
     if worker_registry:
-        worker_names = {name for name in worker_registry if name in ("product", "order", "policy")}
+        worker_names = set(worker_registry.keys())
 
     # ── 核心节点 ──
     builder.add_node("supervisor_routing", supervisor_routing_node(llm_client))
@@ -317,7 +316,11 @@ def build_supervisor_graph(
     else:
         builder.add_node("synthesize", _synthesize)
 
-    builder.set_entry_point("supervisor_routing")
+    # ── 无 Worker 时跳过 LLM 路由，省一次 LLM 调用 ──
+    if not worker_names:
+        builder.set_entry_point("synthesize")
+    else:
+        builder.set_entry_point("supervisor_routing")
 
     # ── 条件边工厂 ──
     decide_next = _make_decide_next(worker_names)

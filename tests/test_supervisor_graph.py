@@ -151,19 +151,20 @@ class TestSupervisorGraphE2E:
             @property
             def name(self) -> str:
                 return "product"
+
             @property
             def system_prompt(self) -> str:
                 return "test"
+
             @property
             def available_tools(self) -> list[str]:
                 return []
+
             async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
                 return WorkerResult(response=f"product: {user_input}")
 
         llm = MockLLMClient()
-        llm.set_chat_response(
-            LLMResponse(content='{"decision": "mixed", "plan": ["product"]}')
-        )
+        llm.set_chat_response(LLMResponse(content='{"decision": "mixed", "plan": ["product"]}'))
 
         registry = {"product": FakeProductAgent()}
         graph = build_supervisor_graph(llm_client=llm, worker_registry=registry)
@@ -211,9 +212,10 @@ class TestSupervisorGraphEdgeCases:
     """Supervisor 图异常路径验证"""
 
     @pytest.mark.asyncio
-    async def test_graph_with_level1_greeting_routing(self):
-        """Level 1 问候规则匹配 → general → synthesize → done"""
+    async def test_graph_greeting_routing(self):
+        """问候输入 → LLM general → general_reply → synthesize → done"""
         llm = MockLLMClient()
+        llm.set_chat_response(LLMResponse(content='{"decision": "general"}'))
         graph = build_supervisor_graph(llm_client=llm)
         result = await graph.ainvoke(
             {
@@ -230,9 +232,10 @@ class TestSupervisorGraphEdgeCases:
         assert result["routing_decision"] == "general"
 
     @pytest.mark.asyncio
-    async def test_graph_with_level1_order_keyword(self):
-        """Level 1 订单关键词匹配 → order → synthesize（无 Worker）"""
+    async def test_graph_order_routing(self):
+        """订单输入 → LLM order → synthesize（无 Worker）"""
         llm = MockLLMClient()
+        llm.set_chat_response(LLMResponse(content='{"decision": "order"}'))
         graph = build_supervisor_graph(llm_client=llm)
         result = await graph.ainvoke(
             {
@@ -257,12 +260,15 @@ class TestSupervisorGraphEdgeCases:
             @property
             def name(self) -> str:
                 return "product"
+
             @property
             def system_prompt(self) -> str:
                 return "test"
+
             @property
             def available_tools(self) -> list[str]:
                 return []
+
             async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
                 return WorkerResult(error="Service unavailable")
 
@@ -295,12 +301,15 @@ class TestSupervisorGraphEdgeCases:
             @property
             def name(self) -> str:
                 return "product"
+
             @property
             def system_prompt(self) -> str:
                 return "test"
+
             @property
             def available_tools(self) -> list[str]:
                 return []
+
             async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
                 return WorkerResult(response="商品信息正常")
 
@@ -308,12 +317,15 @@ class TestSupervisorGraphEdgeCases:
             @property
             def name(self) -> str:
                 return "order"
+
             @property
             def system_prompt(self) -> str:
                 return "test"
+
             @property
             def available_tools(self) -> list[str]:
                 return []
+
             async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
                 return WorkerResult(error="订单系统错误")
 

@@ -11,15 +11,14 @@ from ecoagent.agent.agents.base import BaseWorkerAgent
 
 WORKER_TOOLS: dict[str, list[str]] = {
     "product": [
-        "search_products",
-        "get_product_detail",
-        "get_user_membership",
+        "product_search",
+        "product_detail",
+        "membership_query",
         "kb_search",
     ],
     "order": [
-        "get_order_status",
-        "get_user_orders",
-        "cancel_order",
+        "order_query",
+        "order_return",
         "logistics_track",
         "kb_search",
     ],

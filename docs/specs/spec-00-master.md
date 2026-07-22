@@ -1,7 +1,7 @@
 # EcoAgent Master Spec
 
 > 整合版。涵盖全部 9 份 sub-spec (S00-S08)，标记已有代码实现状态。
-> 最后更新: 2026-07-20
+> 最后更新: 2026-07-21
 
 ---
 
@@ -79,7 +79,7 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 | **Trace 系统** | ecoagent/infra/trace.py | TraceStep / AgentTrace / TraceCollector |
 | **Memory Manager** | ecoagent/infra/memory.py | ShortTermMemory (Redis/fakeredis) + LongTermMemory (ChromaDB) |
 | **Prompt Manager** | ecoagent/infra/prompt_manager.py | load(name) 加载 prompts/*.md |
-| **Agent 引擎** | ecoagent/agent/__init__.py | **单 Agent 模式** — LangGraph ReAct (call_llm → execute_tools → loop) |
+| **Agent 引擎** | ecoagent/agent/__init__.py | **Supervisor-Worker 多 Agent 架构** — Supervisor 路由 (product/order/policy/mixed/general) → ProductAgent/OrderAgent/PolicyAgent → Synthesize |
 | **Tool 接口** | ecoagent/tools/base.py | BaseTool / ToolSpec |
 | **Tool Registry** | ecoagent/tools/registry.py | 注册/获取/执行 |
 | **Product Tool** | ecoagent/tools/product.py | ProductSearchTool / ProductDetailTool |
@@ -98,18 +98,16 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 | **GraphStore** | ecoagent/rag/graph_store.py | Neo4j 实体关系存储（Plan-02 ✅） |
 | **EntityExtractor** | ecoagent/rag/extractor.py | LLM 实体/关系提取，5 实体 × 4 关系固定 schema（Plan-02 ✅） |
 | **Retriever** | ecoagent/rag/retriever.py | BM25(jieba) + 向量 + RRF + Reranker 混合检索（Plan-02 ✅） |
-| **Agent Checkpoint** | ecoagent/agent/checkpoint.py | LangGraph MemorySaver + thread_id 恢复（Task 3.5 ✅） |
-| **全部测试** | tests/*.py | 29 个测试文件 |
+| **Supervisor 升级** | ecoagent/agent/state.py + graph.py + supervisor.py + agents/ | **多 Agent 编排** — LLM 路由 + Worker Dispatch + 合成 (Task 3.1-3.4 ✅) |
+| **Worker Agents** | ecoagent/agent/agents/{product,order,policy}.py | 三个领域 Agent, 独立 ReAct 循环 + 限定 tool 范围 (Task 3.3 ✅) |
+| **Agent Checkpoint** | ecoagent/agent/checkpoint.py | LangGraph MemorySaver + thread_id 恢复 (Task 3.5 ✅) |
+| **全部测试** | tests/*.py | 31 个测试文件 |
 
 ### ⬜ 未实现模块（按优先级）
 
 | 模块 | 文件/说明 | 前置 |
 |---|---|---|
-| **Supervisor 升级** | ecoagent/agent/state.py + graph.py + supervisor.py + agents/ | ✅ 3.1-3.5 完成 |
-| **Agent Checkpoint** | LangGraph MemorySaver (thread_id 恢复) | ✅ Task 3.5 |
 | **FastAPI 后端** | ecoagent/api/main.py + schemas.py + routes | Agent + RAG |
-| **Worker Agents** | ProductAgent / OrderAgent / PolicyAgent | ✅ 3.3 完成 |
-| **Agent Checkpoint** | LangGraph MemorySaver (thread_id 恢复) | ✅ Task 3.5 |
 | **Memory 集成** | Memory → Agent 注入 | Memory + Agent |
 | **Chat UI** | ui/Home.py + Live Dissect | API |
 | **Trace Dashboard** | ui/pages/01_Trace_Dashboard.py | API + Trace |
@@ -149,7 +147,7 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 │  LangGraph Agent Layer                                           │
 │                                                                  │
 │  ┌─────────────────────────────────────────────┐                │
-│  │          Supervisor Agent                    │  ⬜ 升级需实现   │
+│  │          Supervisor Agent                    │  ✅ Plan-03 ✅  │
 │  │  (循环: 理解→决策→分配 Worker→检查→继续)     │                │
 │  │                                              │                │
 │  │  call_product / call_order / call_policy /    │                │
@@ -158,7 +156,7 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 │  └──────────────────┬──────────────────────────┘                │
 │                     │                                           │
 │  ┌──────────────────▼──────────────────────────┐                │
-│  │  Worker Agents (通过 Agent Registry 调用)     │  ⬜            │
+│  │  Worker Agents (通过 Agent Registry 调用)     │  ✅ Plan-03 ✅  │
 │  │  ProductAgent / OrderAgent / PolicyAgent     │                │
 │  └──────────────────┬──────────────────────────┘                │
 │                     │                                           │
@@ -242,7 +240,7 @@ cancel_order(session, order_no) → tuple[bool, str]
 get_user_membership(session, user_id) → dict
 ```
 
-### ✅ 已有测试（28 个测试文件，583 用例全部通过）
+### ✅ 已有测试（31 个测试文件，588 用例全部通过）
 
 | 测试文件 | 覆盖内容 |
 |---|---|
@@ -344,10 +342,11 @@ E:\EcoAgent\
 │   ├── seed.py                  # ✅
 │   │
 │   ├── agent/
-│   │   ├── __init__.py          # ✅ Supervisor + 旧版图（向后兼容）
+│   │   ├── __init__.py          # ✅ Supervisor + 旧版 Agent（向后兼容）
 │   │   ├── graph.py             # ✅ Supervisor Graph 构建
 │   │   ├── state.py             # ✅ SupervisorState
 │   │   ├── supervisor.py        # ✅ LLM 路由 Node
+│   │   ├── legacy.py            # ✅ CustomerServiceAgent（向后兼容）
 │   │   └── agents/
 │   │       ├── __init__.py      # ✅ Agent Registry + WORKER_TOOLS
 │   │       ├── base.py          # ✅ BaseWorkerAgent

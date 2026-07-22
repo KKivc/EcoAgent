@@ -47,7 +47,5 @@ class MetricsResponse(BaseModel):
     total_calls: int = 0
     avg_latency_ms: float = 0.0
     p95_latency_ms: float = 0.0
-    total_tokens: int = 0
-    avg_tokens_per_call: float = 0.0
     worker_call_counts: dict[str, int] = {}
     error_count: int = 0

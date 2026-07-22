@@ -55,12 +55,11 @@ class TestOrderAgentProperties:
         from ecoagent.agent.agents.order import OrderAgent
 
         tools = OrderAgent().available_tools
-        assert "get_order_status" in tools
-        assert "get_user_orders" in tools
-        assert "cancel_order" in tools
+        assert "order_query" in tools
+        assert "order_return" in tools
         assert "logistics_track" in tools
         assert "kb_search" in tools
-        assert len(tools) == 5
+        assert len(tools) == 4
 
 
 @pytest.mark.asyncio
@@ -92,17 +91,17 @@ class TestOrderAgentProcess:
         assert mock_llm.call_count == 1
 
     async def test_tool_call_then_response(self):
-        """LLM 调用 cancel_order → 执行 → 回复。"""
+        """LLM 调用 order_return → 执行 → 回复。"""
         tool_call = ToolCall(
             id="call_1",
             type="function",
-            function={"name": "cancel_order", "arguments": '{"order_no": "ORD001"}'},
+            function={"name": "order_return", "arguments": '{"order_no": "ORD001"}'},
         )
         mock_llm = MockLLMClient(
             LLMResponse(content=None, tool_calls=[tool_call]),
             LLMResponse(content="订单 ORD001 已成功取消"),
         )
-        mock_registry = MockToolRegistry({"cancel_order": "订单 ORD001 已取消"})
+        mock_registry = MockToolRegistry({"order_return": "订单 ORD001 已取消"})
         ctx = self._mk_context(mock_llm, mock_registry)
 
         result = await self.agent.process("取消订单 ORD001", ctx)
@@ -110,7 +109,7 @@ class TestOrderAgentProcess:
         assert result.success is True
         assert "已成功取消" in result.response
         assert mock_llm.call_count == 2
-        assert mock_registry.executed_calls[0] == ("cancel_order", {"order_no": "ORD001"})
+        assert mock_registry.executed_calls[0] == ("order_return", {"order_no": "ORD001"})
 
     async def test_missing_api_key(self):
         """缺少 api_key → WorkerResult(error=...)。"""
@@ -149,13 +148,13 @@ class TestOrderAgentProcess:
         tool_call = ToolCall(
             id="call_1",
             type="function",
-            function={"name": "get_order_status", "arguments": '{"order_no": "ORD001"}'},
+            function={"name": "order_query", "arguments": '{"order_no": "ORD001"}'},
         )
         mock_llm = MockLLMClient(
             LLMResponse(content=None, tool_calls=[tool_call]),
             LLMResponse(content="订单 ORD001 已发货"),
         )
-        mock_registry = MockToolRegistry({"get_order_status": "已发货"})
+        mock_registry = MockToolRegistry({"order_query": "已发货"})
         ctx = self._mk_context(mock_llm, mock_registry)
 
         result = await self.agent.process("查订单", ctx)

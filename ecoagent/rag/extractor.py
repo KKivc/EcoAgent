@@ -21,44 +21,6 @@ from ecoagent.rag.chunker import Chunk
 
 logger = logging.getLogger(__name__)
 
-# ── Constants ────────────────────────────────────────────────
-
-_WINDOW_SIZE: int = 15
-"""每次 LLM 调用最多处理的 Chunk 数量。超过此数则分批提取、全局去重。"""
-
-
-# ── Dedup helpers ────────────────────────────────────────────
-
-
-def _dedup_entities(entities: list[dict]) -> list[dict]:
-    """按 (type, name) 去重，保留首次出现的顺序。"""
-    seen: set[tuple[str, str]] = set()
-    result: list[dict] = []
-    for e in entities:
-        key = (e.get("type", ""), e.get("name", ""))
-        if key not in seen:
-            seen.add(key)
-            result.append(e)
-    return result
-
-
-def _dedup_relations(relations: list[dict]) -> list[dict]:
-    """按 (subject_type, subject_name, type, object_type, object_name) 去重。"""
-    seen: set[tuple[str, str, str, str, str]] = set()
-    result: list[dict] = []
-    for r in relations:
-        key = (
-            r.get("subject_type", ""),
-            r.get("subject_name", ""),
-            r.get("type", ""),
-            r.get("object_type", ""),
-            r.get("object_name", ""),
-        )
-        if key not in seen:
-            seen.add(key)
-            result.append(r)
-    return result
-
 
 # ── Schema constants ─────────────────────────────────────────
 
@@ -148,10 +110,6 @@ class EntityExtractor:
     ) -> tuple[list[dict], list[dict]]:
         """Extract entities and relations from document chunks.
 
-        当 chunks 数量超过 ``_WINDOW_SIZE`` (15) 时，自动分批提取。
-        每批最多 ``_WINDOW_SIZE`` 个 chunk，然后将结果合并去重。
-        这可以避免 LLM 上下文窗口溢出。
-
         Args:
             chunks: List of :class:`Chunk` objects from the Chunker.
 
@@ -164,36 +122,14 @@ class EntityExtractor:
         if not self._enabled or not chunks:
             return [], []
 
-        # 单批：直接提取（无窗口开销）
-        if len(chunks) <= _WINDOW_SIZE:
-            return await self._extract_impl(chunks)
-
-        # 多批：滑动窗口 → 全局合并去重
-        all_entities: list[dict] = []
-        all_relations: list[dict] = []
-        for i in range(0, len(chunks), _WINDOW_SIZE):
-            window = chunks[i : i + _WINDOW_SIZE]
-            entities, relations = await self._extract_impl(window)
-            all_entities.extend(entities)
-            all_relations.extend(relations)
-
-        logger.info(
-            "Extracted from %d chunks in %d windows: %d entities, %d relations (pre-dedup)",
-            len(chunks),
-            (len(chunks) + _WINDOW_SIZE - 1) // _WINDOW_SIZE,
-            len(all_entities),
-            len(all_relations),
-        )
-        return _dedup_entities(all_entities), _dedup_relations(all_relations)
+        return await self._extract_impl(chunks)
 
     async def _extract_impl(
         self,
         chunks: list[Chunk],
     ) -> tuple[list[dict], list[dict]]:
-        """Build prompt, call LLM, parse JSON, validate types, per-window dedup.
-
-        单批内部的简单去重。跨窗口的全局去重由 :meth:`extract` 完成。
-        """
+        """Build prompt, call LLM, parse JSON, validate types, deduplicate."""
+        # 构建 messages
         messages = [
             Message(role="system", content=EXTRACT_SYSTEM_PROMPT),
             Message(role="user", content=_build_user_message(chunks)),
@@ -212,7 +148,7 @@ class EntityExtractor:
             return [], []
 
         try:
-            data = json.loads(response.content)
+            data = json.loads(response.content)  # 解析 llm 返回的json
         except json.JSONDecodeError:
             logger.warning("Failed to parse LLM response as JSON")
             return [], []
@@ -220,7 +156,7 @@ class EntityExtractor:
         entities = data.get("entities", [])
         relations = data.get("relations", [])
 
-        # Validate types match the schema — silent skip on mismatches
+        # 类型校验 Validate types match the schema — silent skip on mismatches
         valid_entity_types = {e.value for e in EntityType}
         entities = [e for e in entities if e.get("type") in valid_entity_types]
 
@@ -229,8 +165,32 @@ class EntityExtractor:
             r
             for r in relations
             if r.get("type") in valid_rel_types
-            and r.get("subject_type") in valid_entity_types
-            and r.get("object_type") in valid_entity_types
+            and r.get("subject_type") in valid_entity_types  # 起点实体类型
+            and r.get("object_type") in valid_entity_types  # 终点实体类型
         ]
 
-        return _dedup_entities(entities), _dedup_relations(relations)
+        # 实体去重 Deduplicate entities by (type, name)
+        seen_entities: set[tuple[str, str]] = set()
+        deduped_entities: list[dict] = []
+        for e in entities:
+            key = (e.get("type", ""), e.get("name", ""))
+            if key not in seen_entities:
+                seen_entities.add(key)
+                deduped_entities.append(e)
+
+        # 关系去重 Deduplicate relations by full identity
+        seen_relations: set[tuple[str, str, str, str, str]] = set()
+        deduped_relations: list[dict] = []
+        for r in relations:
+            key = (
+                r.get("subject_type", ""),
+                r.get("subject_name", ""),
+                r.get("type", ""),
+                r.get("object_type", ""),
+                r.get("object_name", ""),
+            )
+            if key not in seen_relations:
+                seen_relations.add(key)
+                deduped_relations.append(r)
+
+        return deduped_entities, deduped_relations

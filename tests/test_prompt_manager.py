@@ -79,6 +79,7 @@ class TestPromptManager:
             "order",
             "policy",
             "evaluator",
+            "synthesize",
             "vlm",
             "extract_system",
         }

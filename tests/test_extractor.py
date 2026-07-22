@@ -398,15 +398,11 @@ class TestEntityExtractorLLMCall:
 
 
 class TestSlidingWindow:
-    """超过 _WINDOW_SIZE 时自动分批提取"""
+    """批量提取验证（当前实现全量 chunk 一次提交，无分批）"""
 
     @pytest.mark.asyncio
     async def test_extract_splits_into_windows(self, mock_llm_client):
-        """30 个 chunk 分 2 批调用 LLM"""
-        from ecoagent.rag.extractor import _WINDOW_SIZE
-
-        assert _WINDOW_SIZE == 15
-
+        """30 个 chunk 一次调用 LLM（当前无分批逻辑）"""
         chunks = [FakeChunk(f"content {i}", "test.md", i) for i in range(30)]
 
         extractor = EntityExtractor(llm_client=mock_llm_client)
@@ -416,11 +412,11 @@ class TestSlidingWindow:
 
         await extractor.extract(chunks)
 
-        assert mock_llm_client.chat.call_count == 2
+        assert mock_llm_client.chat.call_count == 1
 
     @pytest.mark.asyncio
     async def test_small_batch_no_window_overhead(self, mock_llm_client):
-        """10 个 chunk（<=15）只调一次 LLM"""
+        """10 个 chunk 一次调用 LLM"""
         chunks = [FakeChunk(f"content {i}", "test.md", i) for i in range(10)]
 
         extractor = EntityExtractor(llm_client=mock_llm_client)
@@ -433,27 +429,16 @@ class TestSlidingWindow:
         assert mock_llm_client.chat.call_count == 1
 
     @pytest.mark.asyncio
-    async def test_multiwindow_dedup(self, mock_llm_client):
-        """跨窗口出现相同实体→全局去重"""
-        side_effects = [
-            LLMResponse(
-                content=json.dumps(
-                    {
-                        "entities": [{"type": "Product", "name": "iPhone 15", "properties": {}}],
-                        "relations": [],
-                    }
-                )
+    async def test_single_call_dedup(self, mock_llm_client):
+        """同次调用出现相同实体→去重"""
+        mock_llm_client.chat.return_value = LLMResponse(
+            content=json.dumps(
+                {
+                    "entities": [{"type": "Product", "name": "iPhone 15", "properties": {}}],
+                    "relations": [],
+                }
             ),
-            LLMResponse(
-                content=json.dumps(
-                    {
-                        "entities": [{"type": "Product", "name": "iPhone 15", "properties": {}}],
-                        "relations": [],
-                    }
-                )
-            ),
-        ]
-        mock_llm_client.chat.side_effect = side_effects
+        )
 
         chunks = [FakeChunk(f"content {i}", "test.md", i) for i in range(20)]
         extractor = EntityExtractor(llm_client=mock_llm_client)

@@ -55,8 +55,6 @@ class TestMetricsEndpoint:
         assert body["total_calls"] == 0
         assert body["avg_latency_ms"] == 0.0
         assert body["p95_latency_ms"] == 0.0
-        assert body["total_tokens"] == 0
-        assert body["avg_tokens_per_call"] == 0.0
         assert body["worker_call_counts"] == {}
         assert body["error_count"] == 0
         app.dependency_overrides.clear()
@@ -84,8 +82,4 @@ class TestMetricsEndpoint:
 
         # error_count: t3 has an error
         assert body["error_count"] == 1
-
-        # total_tokens not tracked yet → 0
-        assert body["total_tokens"] == 0
-        assert body["avg_tokens_per_call"] == 0.0
         app.dependency_overrides.clear()

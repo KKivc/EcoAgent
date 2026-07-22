@@ -24,7 +24,7 @@ class TestApiMain:
         """验证 OPTIONS 预检请求返回正确的 CORS header。"""
         with TestClient(app) as client:
             response = client.options(
-                "/health",
+                "/api/health",
                 headers={
                     "origin": "http://localhost:8501",
                     "access-control-request-method": "GET",
@@ -34,8 +34,8 @@ class TestApiMain:
             assert "GET" in response.headers.get("access-control-allow-methods", "")
 
     def test_health_endpoint_returns_200(self):
-        """验证 GET /health 返回 200 + {"status": "ok"}。"""
+        """验证 GET /api/health 返回 200 + {"status": "ok"}。"""
         with TestClient(app) as client:
-            response = client.get("/health")
+            response = client.get("/api/health")
             assert response.status_code == 200
             assert response.json() == {"status": "ok"}

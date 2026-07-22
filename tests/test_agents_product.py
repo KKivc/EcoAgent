@@ -58,13 +58,13 @@ class TestProductAgentProperties:
         assert agent.available_tools == get_worker_tools("product")
 
     def test_available_tools_contains_expected(self):
-        """ProductAgent 有 search_products / get_product_detail / get_user_membership / kb_search。"""
+        """ProductAgent 有 product_search / product_detail / membership_query / kb_search。"""
         from ecoagent.agent.agents.product import ProductAgent
 
         tools = ProductAgent().available_tools
-        assert "search_products" in tools
-        assert "get_product_detail" in tools
-        assert "get_user_membership" in tools
+        assert "product_search" in tools
+        assert "product_detail" in tools
+        assert "membership_query" in tools
         assert "kb_search" in tools
         assert len(tools) == 4
 
@@ -98,17 +98,17 @@ class TestProductAgentProcess:
         assert mock_llm.call_count == 1
 
     async def test_single_tool_call_then_response(self):
-        """LLM 调用 search_products → 执行 → LLM 再次调用 → 回复。"""
+        """LLM 调用 product_search → 执行 → LLM 再次调用 → 回复。"""
         tool_call = ToolCall(
             id="call_1",
             type="function",
-            function={"name": "search_products", "arguments": '{"keyword": "手机"}'},
+            function={"name": "product_search", "arguments": '{"keyword": "手机"}'},
         )
         mock_llm = MockLLMClient(
             LLMResponse(content=None, tool_calls=[tool_call]),
             LLMResponse(content="找到 3 款手机：华为Mate60、小米14、iPhone15"),
         )
-        mock_registry = MockToolRegistry({"search_products": "华为Mate60, 小米14, iPhone15"})
+        mock_registry = MockToolRegistry({"product_search": "华为Mate60, 小米14, iPhone15"})
         ctx = self._mk_context(mock_llm, mock_registry)
 
         result = await self.agent.process("搜索手机", ctx)
@@ -117,7 +117,7 @@ class TestProductAgentProcess:
         assert "华为Mate60" in result.response
         assert mock_llm.call_count == 2
         assert len(mock_registry.executed_calls) == 1
-        assert mock_registry.executed_calls[0] == ("search_products", {"keyword": "手机"})
+        assert mock_registry.executed_calls[0] == ("product_search", {"keyword": "手机"})
 
     async def test_missing_api_key(self):
         """缺少 api_key → WorkerResult(error=...)。"""
@@ -156,13 +156,13 @@ class TestProductAgentProcess:
         tool_call = ToolCall(
             id="call_1",
             type="function",
-            function={"name": "search_products", "arguments": '{"keyword": "手机"}'},
+            function={"name": "product_search", "arguments": '{"keyword": "手机"}'},
         )
         mock_llm = MockLLMClient(
             LLMResponse(content=None, tool_calls=[tool_call]),
             LLMResponse(content="找到 3 款手机"),
         )
-        mock_registry = MockToolRegistry({"search_products": "华为, 小米, 苹果"})
+        mock_registry = MockToolRegistry({"product_search": "华为, 小米, 苹果"})
         ctx = self._mk_context(mock_llm, mock_registry)
 
         result = await self.agent.process("搜索手机", ctx)

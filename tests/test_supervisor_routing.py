@@ -261,6 +261,7 @@ class TestSupervisorRoutingNode:
     @pytest.mark.asyncio
     async def test_node_fallback_to_general_on_error(self):
         """LLM 调用失败时降级为 general"""
+
         class FailingLLM(LLMClient):
             async def chat(self, messages, temperature=0.7, max_tokens=None, **kwargs):
                 raise RuntimeError("LLM 暂时不可用")
@@ -268,7 +269,9 @@ class TestSupervisorRoutingNode:
             async def chat_stream(self, messages, temperature=0.7, max_tokens=None, **kwargs):
                 yield ""  # pragma: no cover
 
-            async def chat_with_tools(self, messages, tools, temperature=0.7, max_tokens=None, **kwargs):
+            async def chat_with_tools(
+                self, messages, tools, temperature=0.7, max_tokens=None, **kwargs
+            ):
                 raise RuntimeError("LLM 暂时不可用")
 
             def count_tokens(self, text):

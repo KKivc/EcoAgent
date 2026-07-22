@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from typing import Any
 
 from ecoagent.rag.chunker import Chunk
@@ -40,6 +41,9 @@ class VectorStore:
         self._chroma_path = chroma_path
         self._embedding_service = embedding_service
         self._client: Any = _client  # None = lazy init on first use
+        # ChromaDB 写入不提供内置并发保护，使用 threading.Lock 确保
+        # add_documents / delete_document 不会同时写入
+        self._write_lock = threading.Lock()
 
     # ── Public API ────────────────────────────────────────────
 
@@ -73,31 +77,31 @@ class VectorStore:
         if not chunks:
             return 0
 
-        texts = [c.content for c in chunks]
-        embeddings = self._embedding_service.embed_batch(texts)
-        if not embeddings:
-            logger.warning("VectorStore.add_documents skipped: EmbeddingService returned empty.")
-            return 0
+        with self._write_lock:
+            texts = [c.content for c in chunks]
+            embeddings = self._embedding_service.embed_batch(texts)
+            if not embeddings:
+                logger.warning("VectorStore.add_documents skipped: EmbeddingService returned empty.")
+                return 0
 
-        ids = [f"{c.source}::{c.chunk_index}" for c in chunks]
-        metadatas = [
-            {
-                "source": c.source,
-                "chunk_index": c.chunk_index,
-                "heading_path": json.dumps(c.heading_path, ensure_ascii=False),
-            }
-            for c in chunks
-        ]
+            ids = [f"{c.source}::{c.chunk_index}" for c in chunks]
+            metadatas = [
+                {
+                    "source": c.source,
+                    "chunk_index": c.chunk_index,
+                    "heading_path": json.dumps(c.heading_path, ensure_ascii=False),
+                }
+                for c in chunks
+            ]
 
-        collection = self._get_collection()
-        # 入库
-        collection.add(
-            ids=ids,
-            embeddings=embeddings,
-            metadatas=metadatas,
-            documents=texts,
-        )
-        return len(chunks)
+            collection = self._get_collection()
+            collection.add(
+                ids=ids,
+                embeddings=embeddings,
+                metadatas=metadatas,
+                documents=texts,
+            )
+            return len(chunks)
 
     def query(self, query_text: str, top_k: int = 5) -> list[dict]:
         """向量检索。按语义相似度返回 Top-K Chunk。

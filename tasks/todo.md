@@ -123,7 +123,7 @@ uv run pytest tests/test_api_chat.py -x -v
 - [x] `ecoagent/api/routes/trace.py` 创建，实现 `router = APIRouter(prefix="/trace")`：
   - `GET /{thread_id}` — 从 trace_store 查找 → 找到返回 TraceResponse / 未找到 404
 - [x] `ecoagent/api/routes/metrics.py` 创建，实现 `router = APIRouter(prefix="/metrics")`：
-  - `GET /` — 从 trace_store 聚合：total_calls, avg_latency_ms, p95_latency_ms, total_tokens, avg_tokens_per_call, worker_call_counts, error_count
+  - `GET /` — 从 trace_store 聚合：total_calls, avg_latency_ms, p95_latency_ms, worker_call_counts, error_count
   - 空 store → 全 0
   - 聚合时加锁 snapshot `list(store.values())` 避免迭代中变更
 - [x] `tests/test_api_trace.py` 创建：

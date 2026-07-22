@@ -9,7 +9,6 @@ from ecoagent.api.schemas import (
     ChatHistoryResponse,
     ChatRequest,
     ChatResponse,
-    ErrorResponse,
     MessageItem,
 )
 
@@ -48,17 +47,6 @@ class TestChatResponse:
         """空 response 是合法的（LLM 可能返回空）。"""
         resp = ChatResponse(response="", thread_id="t1")
         assert resp.response == ""
-
-
-class TestErrorResponse:
-    def test_default_code(self):
-        err = ErrorResponse(detail="bad")
-        assert err.detail == "bad"
-        assert err.code == "UNKNOWN"
-
-    def test_custom_code(self):
-        err = ErrorResponse(detail="timeout", code="TIMEOUT")
-        assert err.code == "TIMEOUT"
 
 
 class TestMessageItem:

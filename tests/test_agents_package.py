@@ -1,4 +1,5 @@
 """Tests — Worker Agents 包结构 & Worker Registry"""
+
 from __future__ import annotations
 
 from ecoagent.agent.agents import (
@@ -48,17 +49,16 @@ class TestWorkerTools:
     def test_product_tools_include_expected(self):
         """product Worker 包含搜索、详情、会员、知识库工具。"""
         tools = WORKER_TOOLS["product"]
-        assert "search_products" in tools
-        assert "get_product_detail" in tools
-        assert "get_user_membership" in tools
+        assert "product_search" in tools
+        assert "product_detail" in tools
+        assert "membership_query" in tools
         assert "kb_search" in tools
 
     def test_order_tools_include_expected(self):
-        """order Worker 包含订单状态、列表、取消、物流、知识库工具。"""
+        """order Worker 包含订单查询、退换货、物流、知识库工具。"""
         tools = WORKER_TOOLS["order"]
-        assert "get_order_status" in tools
-        assert "get_user_orders" in tools
-        assert "cancel_order" in tools
+        assert "order_query" in tools
+        assert "order_return" in tools
         assert "logistics_track" in tools
         assert "kb_search" in tools
 
@@ -84,12 +84,15 @@ class TestWorkerRegistry:
             @property
             def name(self) -> str:
                 return "fake"
+
             @property
             def system_prompt(self) -> str:
                 return ""
+
             @property
             def available_tools(self) -> list[str]:
                 return []
+
             async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
                 return WorkerResult(response="ok")
 
@@ -105,7 +108,7 @@ class TestGetWorkerTools:
     def test_known_worker_returns_tools(self):
         """已知 Worker 返回对应工具列表。"""
         tools = get_worker_tools("product")
-        assert "search_products" in tools
+        assert "product_search" in tools
 
     def test_unknown_worker_returns_empty(self):
         """未知 Worker 名称返回空列表。"""

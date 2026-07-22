@@ -46,8 +46,8 @@ class MockToolRegistry:
             {
                 "type": "function",
                 "function": {
-                    "name": "search_products",
-                    "description": "搜索商品",
+                    "name": "product_search",
+                    "description": "按关键词搜索商品",
                     "parameters": {
                         "type": "object",
                         "properties": {"keyword": {"type": "string"}},
@@ -57,7 +57,7 @@ class MockToolRegistry:
             {
                 "type": "function",
                 "function": {
-                    "name": "get_product_detail",
+                    "name": "product_detail",
                     "description": "获取商品详情",
                     "parameters": {
                         "type": "object",
@@ -69,8 +69,8 @@ class MockToolRegistry:
             {
                 "type": "function",
                 "function": {
-                    "name": "get_order_status",
-                    "description": "查询订单状态",
+                    "name": "order_query",
+                    "description": "查询订单信息",
                     "parameters": {
                         "type": "object",
                         "properties": {"order_no": {"type": "string"}},
@@ -81,12 +81,34 @@ class MockToolRegistry:
             {
                 "type": "function",
                 "function": {
-                    "name": "cancel_order",
-                    "description": "取消订单",
+                    "name": "order_return",
+                    "description": "取消订单或退换货",
                     "parameters": {
                         "type": "object",
                         "properties": {"order_no": {"type": "string"}},
                         "required": ["order_no"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "logistics_track",
+                    "description": "查询物流信息",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"order_no": {"type": "string"}},
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "membership_query",
+                    "description": "查询会员等级和权益",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"user_id": {"type": "integer"}},
                     },
                 },
             },

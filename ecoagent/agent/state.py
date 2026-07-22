@@ -43,8 +43,5 @@ class SupervisorState(TypedDict):
     current_phase: str
     """当前阶段：routing / executing / synthesizing / done。"""
 
-    _rule_response: str | None
-    """Level 1 rule 匹配时携带的回复文本，synthesize 直接使用。"""
-
     _final_response: str
     """合成节点输出的最终回复文本。"""

@@ -459,9 +459,8 @@ class TestIngestWithGraph:
         kb, gs, rt, ex = kb_with_graph
         kb.ingest_document("tests/fixtures/sample.md")
         rt.add_chunks.assert_not_called()
-        # BM25 索引和数据全清空，下次查询从 VectorStore 完整重建
-        assert rt._bm25 is None
-        assert rt._bm25_chunks == []
+        # BM25 缓存通过 public API 失效
+        rt.invalidate_cache.assert_called_once()
 
     def test_ingest_return_includes_entity_relation_counts(self, kb_with_graph):
         """返回 dict 包含 entity_count 和 relation_count"""

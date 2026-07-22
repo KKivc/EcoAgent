@@ -14,7 +14,6 @@ import logging
 import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -52,7 +51,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.llm_client = create_llm_client(cfg)
 
     # Trace store
-    app.state.trace_store: dict[str, dict] = {}
+    app.state.trace_store = {}
 
     # Supervisor graph
     try:
@@ -72,8 +71,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.warning("Failed to initialize KBRAG", exc_info=True)
         app.state.kbrag = None
 
-    # Runtime settings（占位）
-    app.state.settings: dict[str, Any] = {}
+    # Runtime settings
+    app.state.settings = {
+        "api_key": cfg.llm_api_key,
+        "model": cfg.llm_model,
+    }
 
     yield
 
@@ -98,9 +100,3 @@ app.add_middleware(
 )
 
 app.include_router(routes_router, prefix="/api")
-
-
-@app.get("/health")
-async def health() -> dict[str, str]:
-    """健康检查端点。"""
-    return {"status": "ok"}

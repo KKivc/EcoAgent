@@ -1,4 +1,5 @@
 """Tests — BaseWorkerAgent (Slice 1: data structures, Slice 2: abstract class, Slice 3: ReAct loop)"""
+
 from __future__ import annotations
 
 from abc import ABC
@@ -115,9 +116,7 @@ class _ConcreteWorker(BaseWorkerAgent):
     def available_tools(self) -> list[str]:
         return ["test_tool"]
 
-    async def process(
-        self, user_input: str, context: WorkerContext
-    ) -> WorkerResult:
+    async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
         return WorkerResult(response=f"processed: {user_input}")
 
 
@@ -140,9 +139,11 @@ class TestBaseWorkerAgentAbstract:
             @property
             def system_prompt(self) -> str:
                 return ""
+
             @property
             def available_tools(self) -> list[str]:
                 return []
+
             async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
                 return WorkerResult()
 
@@ -156,9 +157,11 @@ class TestBaseWorkerAgentAbstract:
             @property
             def name(self) -> str:
                 return "default_process_worker"
+
             @property
             def system_prompt(self) -> str:
                 return ""
+
             @property
             def available_tools(self) -> list[str]:
                 return []
@@ -427,7 +430,9 @@ class TestReActProcess:
             function={"name": "test_tool", "arguments": "{}"},
         )
         # LLM 每次都返回 tool_calls（永不停止）
-        mock_llm = _MockLLMClient(*[LLMResponse(content=None, tool_calls=[tool_call]) for _ in range(5)])
+        mock_llm = _MockLLMClient(
+            *[LLMResponse(content=None, tool_calls=[tool_call]) for _ in range(5)]
+        )
         ctx = self._make_context(mock_llm)
 
         result = await worker.process("一直查", ctx)
