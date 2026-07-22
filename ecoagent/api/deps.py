@@ -52,6 +52,11 @@ def get_settings(request: Request) -> Any:
     return request.app.state.settings
 
 
+def get_memory_plugin(request: Request) -> Any:
+    """从 ``app.state`` 获取记忆插件（可能为 None）。"""
+    return getattr(request.app.state, "memory_plugin", None)
+
+
 def create_tool_registry(session: AsyncSession) -> Any:
     """创建工具注册表实例，绑定当前数据库会话。
 

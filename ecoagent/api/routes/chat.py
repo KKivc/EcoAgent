@@ -8,13 +8,14 @@ import time
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from ecoagent.api.deps import (
     create_tool_registry,
     get_db,
     get_graph,
     get_llm_client,
+    get_memory_plugin,
     get_settings,
     get_trace_store,
 )
@@ -42,6 +43,7 @@ async def chat_handler(
     db=Depends(get_db),
     graph=Depends(get_graph),
     llm=Depends(get_llm_client),
+    memory=Depends(get_memory_plugin),
     trace_store=Depends(get_trace_store),
     settings=Depends(get_settings),
 ) -> ChatResponse:
@@ -68,9 +70,19 @@ async def chat_handler(
         # ── Tool registry ──
         tool_registry = create_tool_registry(db)  # type: ignore[arg-type]
 
+        # ── Memory: inject user profile ──
+        user_profile = None
+        if memory is not None:
+            user_profile = await memory.inject_user_profile(1)
+
         # ── Init state ──
+        init_messages: list = []
+        if user_profile:
+            init_messages.append(SystemMessage(content=user_profile))
+        init_messages.append(HumanMessage(content=request.message))
+
         init_state = {
-            "messages": [HumanMessage(content=request.message)],
+            "messages": init_messages,
             "times": 0,
             "routing_decision": None,
             "plan": None,
@@ -106,6 +118,10 @@ async def chat_handler(
 
         final_response = result.get("_final_response", "")
         messages = result.get("messages", [])
+
+        # ── Memory: save exchange ──
+        if memory is not None:
+            await memory.save_exchange(thread_id, request.message, final_response)
 
         # ── Save trace（含 AIMessage 以支持 history 回退路径）──
         trace_messages = list(messages)

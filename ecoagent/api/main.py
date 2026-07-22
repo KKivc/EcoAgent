@@ -77,6 +77,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         "model": cfg.llm_model,
     }
 
+    # MemoryPlugin（容错：初始化失败 = None）
+    try:
+        from ecoagent.agent.memory_integration import AgentMemoryPlugin
+
+        app.state.memory_plugin = AgentMemoryPlugin(cfg)
+    except Exception:
+        logger.warning("Failed to initialize AgentMemoryPlugin", exc_info=True)
+        app.state.memory_plugin = None
+
     yield
 
     # ── Shutdown ──
