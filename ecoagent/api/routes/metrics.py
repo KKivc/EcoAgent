@@ -24,7 +24,7 @@ def _p95(values: list[float]) -> float:
     return sorted_vals[idx]
 
 
-@router.get("/")
+@router.get("")
 async def get_metrics(
     trace_store=Depends(get_trace_store),
 ) -> MetricsResponse:
@@ -62,10 +62,7 @@ async def get_metrics(
                 worker_call_counts[name] = worker_call_counts.get(name, 0) + 1
 
         # Error count: 按 trace 去重（一个 trace 有任意 Worker 报错就算 1 次）
-        if any(
-            isinstance(info, dict) and info.get("error")
-            for info in worker_results.values()
-        ):
+        if any(isinstance(info, dict) and info.get("error") for info in worker_results.values()):
             error_count += 1
 
     avg_latency = sum(latencies) / len(latencies) if latencies else 0.0

@@ -8,7 +8,7 @@ import time
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from ecoagent.api.deps import (
     create_tool_registry,
@@ -16,6 +16,7 @@ from ecoagent.api.deps import (
     get_graph,
     get_llm_client,
     get_memory_tool,
+    get_distiller,
     get_config,
     get_trace_store,
 )
@@ -37,13 +38,14 @@ _CHAT_TIMEOUT = 60  # graph.ainvoke 超时秒数
 _LOCK_ACQUIRE_TIMEOUT = 60  # 等待锁的超时秒数
 
 
-@router.post("/")
+@router.post("")
 async def chat_handler(
     request: ChatRequest,
     db=Depends(get_db),
     graph=Depends(get_graph),
     llm=Depends(get_llm_client),
     memory_tool=Depends(get_memory_tool),
+    distiller=Depends(get_distiller),
     trace_store=Depends(get_trace_store),
     config=Depends(get_config),
 ) -> ChatResponse:
@@ -79,7 +81,6 @@ async def chat_handler(
             "worker_results": {},
             "current_phase": "routing",
             "_final_response": "",
-            "_memory_tool_results": [],
             "working_memory": {
                 "intent": {},
                 "entities": {},
@@ -92,8 +93,10 @@ async def chat_handler(
         config = {
             "configurable": {
                 "thread_id": thread_id,
+                "_user_id": request.user_id or 1,
                 "_tool_registry": tool_registry,
                 "_memory_tool": memory_tool,
+                "_distiller": distiller,
                 "_llm_client": llm,
                 "_db_session": db,
                 "_config": {

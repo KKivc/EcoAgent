@@ -35,6 +35,7 @@ class ApiClient:
         self._async_client = httpx.AsyncClient(
             base_url=self.base_url,
             timeout=httpx.Timeout(timeout),
+            follow_redirects=True,
         )
 
         # sync 客户端：用于 health_check（不需要 event loop）

@@ -217,24 +217,22 @@ for idx, msg in enumerate(st.session_state.messages):
             _render_trace(msg["trace"])
 
 
-# ── 输入区域 ────────────────────────────────────────────
+# ── 消息输入区域 ─────────────────────────────────────────
 
+# 处理用户输入（在脚本主体中执行，不是在回调里）
+prompt = st.chat_input(
+    "请输入您的问题...",
+    key="_input_key",
+    disabled=st.session_state.get("pending", False),
+)
 
-def _send_message() -> None:
-    """处理消息发送（由 chat_input 回调触发）。"""
-    prompt = st.session_state.get("_input_key", "")
-    if not prompt or st.session_state.get("pending"):
-        return
-
-    # 清空输入标记
-    st.session_state["_input_key"] = ""
-
-    # 添加用户消息到本地
+if prompt and not st.session_state.get("pending"):
+    # 添加用户消息
     user_msg = {"role": "user", "content": prompt}
     st.session_state.messages.append(user_msg)
     st.session_state.pending = True
 
-    # 调用 API
+    # 调用 API（同步上下文，用 asyncio.run 桥接）
     try:
         import asyncio
 
@@ -251,24 +249,20 @@ def _send_message() -> None:
                     "trace": None,
                 }
             )
-            st.session_state.pending = False
-            st.rerun()
-            return
+        else:
+            response = result.get("response", "")
+            if response:
+                # 获取 trace
+                trace = asyncio.run(client.get_trace(thread_id))
+                ai_msg = {
+                    "role": "assistant",
+                    "content": response,
+                    "trace": trace,
+                }
+                st.session_state.messages.append(ai_msg)
 
-        response = result.get("response", "")
-        if response:
-            # 获取 trace
-            trace = asyncio.run(client.get_trace(thread_id))
-
-            ai_msg = {
-                "role": "assistant",
-                "content": response,
-                "trace": trace,
-            }
-            st.session_state.messages.append(ai_msg)
-
-        # 保存到对话历史
-        st.session_state.conversations[thread_id] = st.session_state.messages
+            # 保存到对话历史
+            st.session_state.conversations[thread_id] = list(st.session_state.messages)
     except Exception as e:
         logger.error("chat request failed", exc_info=True)
         st.session_state.messages.append(
@@ -282,16 +276,7 @@ def _send_message() -> None:
         st.session_state.pending = False
         st.rerun()
 
-
-# chat_input 放在最底部
-prompt = st.chat_input(
-    "请输入您的问题...",
-    key="_input_key",
-    disabled=st.session_state.get("pending", False),
-    on_submit=_send_message,
-)
-
-# 发送中 spinner
+# 发送中 spinner（在上次 ScriptRun 开始 pending 且还没结果时展示）
 if st.session_state.get("pending"):
     with st.chat_message("assistant"):
         st.markdown("🤔 **思考中...**")
