@@ -383,7 +383,7 @@ uv run pytest tests/test_memory_integration.py -x -v  # 不破坏现有路径
 **Description:** 实现 Hybrid 检索器，融合 ChromaDB 向量检索 + SQLite FTS5 BM25 检索，RRF 融合排序。检索结果携带 `source_msg_id`，客户端可回跳到 L1 取原始消息。
 
 **Acceptance criteria:**
-- [ ] `ecoagent/memory/hybrid_retriever.py` 新建，实现 `HybridRetriever`：
+- [x] `ecoagent/memory/hybrid_retriever.py` 新建，实现 `HybridRetriever`：
   - `__init__(chroma_collection, bm25_index, weights=(0.5, 0.5))` — Dense/BM25 权重
   - `async search(user_id, query, top_k=5) → list[MemoryHit]`:
     ```python
@@ -397,10 +397,10 @@ uv run pytest tests/test_memory_integration.py -x -v  # 不破坏现有路径
         bm25_score: float | None
     ```
   - 融合策略: RRF（Reciprocal Rank Fusion）— `score = 1/(k + rank_dense) * w_dense + 1/(k + rank_bm25) * w_bm25`
-- [ ] `ecoagent/memory/__init__.py` — 导出 `HybridRetriever`, `MemoryHit`
-- [ ] `MemoryHit.source_msg_id` → L1 `get_message(msg_id)` 取原始对话（原文回跳）
-- [ ] `AgentMemoryPlugin.inject_facts()` 改用 `HybridRetriever.search()` 替代纯 Chroma 检索
-- [ ] Chroma 不可用或 BM25 不可用时降级为单一检索（不崩溃）
+- [x] `ecoagent/memory/__init__.py` — 导出 `HybridRetriever`, `MemoryHit`
+- [x] `MemoryHit.source_msg_id` → L1 `get_message(msg_id)` 取原始对话（原文回跳）
+- [x] `AgentMemoryPlugin.inject_facts()` 改用 `HybridRetriever.search()` 替代纯 Chroma 检索
+- [x] Chroma 不可用或 BM25 不可用时降级为单一检索（不崩溃）
 
 **Verification:**
 ```bash
@@ -424,19 +424,19 @@ uv run pytest tests/test_memory_integration.py -x -v  # inject_facts 新路径
 - 移除 `AgentMemoryPlugin`，`chat.py` 直调 `graph.ainvoke`
 
 **Acceptance criteria:**
-- [ ] 新增 `MemoryTool`（或整合到现有 Tool Registry）：
+- [x] 新增 `MemoryTool`（或整合到现有 Tool Registry）：
   - `save_message(thread_id, role, content) → str` — 存 L1 + 返回 msg_id
   - `recall(thread_id, query, top_k=5) → list[MemoryHit]` — Hybrid 检索 L3
   - `get_user_profile(user_id) → str` — 读画像
-- [ ] `SupervisorState` 新增 `_memory_tool_results: list` 字段（合并 reducer）— 存 tool 返回
-- [ ] `graph.py` — supervisor_routing 节点自动注入用户画像到 system prompt
-- [ ] `graph.py` — synthesize 节点调用 `save_message` 保存对话
-- [ ] `graph.py` — routing 前自动调用 `recall` 检索相关记忆，注入 context
-- [ ] `chat.py` — 移除 `memory=Depends(get_memory_plugin)` 及其所有使用
-- [ ] `ecoagent/api/main.py` — lifespan 中移除 `AgentMemoryPlugin` 初始化
-- [ ] `ecoagent/agent/memory_integration.py` — 删除（功能已被替代）
-- [ ] `ecoagent/api/deps.py` — 删除 `get_memory_plugin`
-- [ ] `tests/test_memory_integration.py` — 替换为集成测试
+- [x] `SupervisorState` 新增 `_memory_tool_results: list` 字段（合并 reducer）— 存 tool 返回
+- [x] `graph.py` — extract_entities 节点自动注入用户画像到 system prompt
+- [x] `graph.py` — synthesize 节点调用 `save_message` 保存对话
+- [x] `graph.py` — routing 前自动调用 `recall` 检索相关记忆，注入 context
+- [x] `chat.py` — 移除 `memory=Depends(get_memory_plugin)` 及其所有使用
+- [x] `ecoagent/api/main.py` — lifespan 中移除 `AgentMemoryPlugin` 初始化
+- [x] `ecoagent/agent/memory_integration.py` — 删除（功能已被替代）
+- [x] `ecoagent/api/deps.py` — 删除 `get_memory_plugin`
+- [x] `tests/test_memory_integration.py` — 替换为集成测试（test_agent_memory_tool.py）
 
 **Verification:**
 ```bash
@@ -465,8 +465,8 @@ uv run pytest tests/test_agent_memory_tool.py -x -v  # 新增
 - [ ] `uv run pytest tests/ -x -v` 全部通过
 - [ ] `uv run ruff check .` 0 errors
 - [ ] `uv run ruff format . --check` 通过
-- [ ] 删除 `ecoagent/agent/memory_integration.py`（4.6.5 已删）
-- [ ] 删除 `ecoagent/api/deps.py` 中 `get_memory_plugin`（4.6.5 已删）
+- [x] 删除 `ecoagent/agent/memory_integration.py`（4.6.5 已删）
+- [x] 删除 `ecoagent/api/deps.py` 中 `get_memory_plugin`（4.6.5 已删）
 - [ ] `docs/specs/spec-00-master.md` 更新三层记忆架构图
 - [ ] `tasks/todo.md` Task 4.6 全部标记 ✅
 
