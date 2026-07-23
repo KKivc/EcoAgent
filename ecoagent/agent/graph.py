@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -17,6 +18,11 @@ logger = logging.getLogger(__name__)
 
 # 后台任务引用集 — 防止 fire-and-forget 的 asyncio.Task 被 GC 回收
 _background_tasks: set[asyncio.Task] = set()
+
+
+def _now_ms() -> float:
+    """返回当前 monotonic 时间（毫秒），用于推理轨迹时长计算。"""
+    return time.monotonic() * 1000
 
 
 # ── 条件路由工厂 ───────────────────────────────────
@@ -151,7 +157,9 @@ def _make_worker_nodes(
                 db_session=cfg_extra.get("_db_session"),
             )
 
+            _t0 = time.monotonic()
             result = await _worker.process(user_input, context)
+            _exec_ms = (time.monotonic() - _t0) * 1000
 
             return {
                 "worker_results": {
@@ -167,7 +175,8 @@ def _make_worker_nodes(
                         "current_worker": _name,
                         "worker_input": user_input,
                         "errors": [result.error] if result.error else [],
-                    }
+                    },
+                    "_node_timing": {f"execute_{_name}_ms": _exec_ms},
                 },
             }
 
@@ -181,6 +190,7 @@ async def _synthesize(
     config: Optional[RunnableConfig] = None,
 ) -> dict[str, Any]:
     """合成节点 — 整合 Worker 结果生成最终回复。"""
+    _t0 = time.monotonic()
     worker_results = state.get("worker_results", {})
 
     valid = {
@@ -231,8 +241,14 @@ async def _synthesize(
         else:
             response_text = ""
 
+    _synth_ms = (time.monotonic() - _t0) * 1000
+
     # ── 构建推理轨迹 ──
-    trail = _build_reasoning_trail(state, response_text, worker_results, valid, errors)
+    wm = state.get("working_memory") or {}
+    node_timing = wm.get("_node_timing", {}) or {}
+    trail = _build_reasoning_trail(
+        state, response_text, worker_results, valid, errors, node_timing, _synth_ms
+    )
 
     # ── 保存对话到 L1（通过 MemoryTool，await 等待） ──
     await _save_conversation(state, response_text, config)
@@ -245,6 +261,7 @@ async def _synthesize(
         "_final_response": response_text,
         "working_memory": {
             "reasoning_trail": trail,
+            "_node_timing": {"synthesis_ms": _synth_ms},
         },
     }
 
@@ -255,47 +272,50 @@ def _build_reasoning_trail(
     worker_results: dict,
     valid_workers: dict[str, dict],
     failed_workers: dict[str, str],
+    node_timing: dict | None = None,
+    synthesis_ms: float = 0.0,
 ) -> list[dict[str, Any]]:
-    """从 state 构建推理轨迹列表。"""
+    """从 state 构建推理轨迹列表，使用 _node_timing 中的真实耗时。"""
     now = datetime.now(timezone.utc).isoformat()
     wm = state.get("working_memory") or {}
     intent = wm.get("intent", {}) or {}
     execution = wm.get("execution", {}) or {}
+    timing = node_timing or {}
     trail: list[dict[str, Any]] = []
 
     # Step 1: 路由
     original_query = intent.get("original_query", "")
-    decision_label = intent.get("label") or state.get("routing_decision", "")
-    if decision_label:
+    if intent.get("label"):
         trail.append(
             {
                 "type": "routing",
-                "description": f"意图路由：{decision_label}",
+                "description": f"意图路由：{intent['label']}",
                 "input_summary": original_query or "(无查询)",
-                "output_summary": f"路由决策：{decision_label}（置信度 {intent.get('confidence', 'N/A')}）",
-                "latency_ms": 0.0,
+                "output_summary": f"路由决策：{intent['label']}（置信度 {intent.get('confidence', 'N/A')}）",
+                "latency_ms": timing.get("routing_ms", 0.0),
                 "timestamp": now,
             }
         )
 
-    # Step 2: Worker 执行（从 worker_results 而非 execution 状态）
+    # Step 2: Worker 执行
     for name, info in worker_results.items():
         if not isinstance(info, dict):
             continue
         err = info.get("error")
         resp = info.get("response", "")
         trace = info.get("trace_steps", [])
+        worker_key = f"execute_{name}_ms"
         trail.append(
             {
                 "type": "execution",
                 "description": f"Worker 执行：{name}" + ("（失败）" if err else ""),
                 "input_summary": execution.get("worker_input", original_query) or "(无输入)",
                 "output_summary": err or (resp[:200] + "…" if len(resp) > 200 else resp),
-                "latency_ms": 0.0,
+                "latency_ms": timing.get(worker_key, 0.0),
                 "timestamp": now,
             }
         )
-        # Step 2b: Worker 内部工具调用（如果 trace_steps 有记录）
+        # Step 2b: Worker 内部工具调用
         for step in trace:
             if isinstance(step, dict) and step.get("type") == "tool_execution":
                 trail.append(
@@ -304,7 +324,7 @@ def _build_reasoning_trail(
                         "description": f"工具调用：{step.get('tool', 'unknown')}",
                         "input_summary": str(step.get("arguments", {}))[:200],
                         "output_summary": "(参见执行结果)",
-                        "latency_ms": 0.0,
+                        "latency_ms": step.get("latency_ms", 0.0),
                         "timestamp": now,
                     }
                 )
@@ -319,7 +339,7 @@ def _build_reasoning_trail(
             "output_summary": response_text[:200] + "…"
             if len(response_text) > 200
             else response_text,
-            "latency_ms": 0.0,
+            "latency_ms": synthesis_ms,
             "timestamp": now,
         }
     )

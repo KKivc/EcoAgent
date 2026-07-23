@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -161,7 +162,11 @@ def supervisor_routing_node(
         injected_context = wm.get("injected_context") or {}
 
         # ── LLM 路由 ──
-        decision, confidence, new_plan = await route_intent(messages, llm_client, user_context=injected_context)
+        _t0 = time.monotonic()
+        decision, confidence, new_plan = await route_intent(
+            messages, llm_client, user_context=injected_context
+        )
+        _routing_ms = (time.monotonic() - _t0) * 1000
 
         update: dict[str, Any] = {
             "routing_decision": decision,
@@ -173,7 +178,8 @@ def supervisor_routing_node(
                     "original_query": original_query,
                     "confidence": confidence,
                     "resolved_at": datetime.now(timezone.utc).isoformat(),
-                }
+                },
+                "_node_timing": {"routing_ms": _routing_ms},
             },
         }
 

@@ -8,6 +8,7 @@
 
     from ecoagent.api.main import app
 """
+
 from __future__ import annotations
 
 import logging
@@ -57,7 +58,23 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         from ecoagent.agent.graph import build_supervisor_graph
 
-        app.state.graph = build_supervisor_graph(llm_client=app.state.llm_client)
+        # 创建 Worker 实例
+        worker_registry = None
+        try:
+            from ecoagent.agent.agents import ProductAgent, OrderAgent, PolicyAgent
+
+            worker_registry = {
+                "product": ProductAgent(),
+                "order": OrderAgent(),
+                "policy": PolicyAgent(),
+            }
+        except Exception:
+            logger.warning("Failed to create Worker agents", exc_info=True)
+
+        app.state.graph = build_supervisor_graph(
+            llm_client=app.state.llm_client,
+            worker_registry=worker_registry,
+        )
     except Exception:
         logger.warning("Failed to build supervisor graph", exc_info=True)
         app.state.graph = None
@@ -132,6 +149,23 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except Exception:
         logger.warning("Failed to initialize MemoryTool", exc_info=True)
         app.state.memory_tool = None
+
+    # SessionDistiller（用于对话蒸馏到 L3 ChromaDB + BM25）
+    try:
+        from ecoagent.memory.distiller import SessionDistiller
+
+        if app.state.llm_client and chroma_collection:
+            app.state.distiller = SessionDistiller(
+                llm_client=app.state.llm_client,
+                chroma_collection=chroma_collection,
+                session_factory=session_factory,
+                bm25_index=bm25_index,
+            )
+        else:
+            app.state.distiller = None
+    except Exception:
+        logger.warning("Failed to initialize SessionDistiller", exc_info=True)
+        app.state.distiller = None
 
     yield
 
