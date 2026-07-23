@@ -81,5 +81,51 @@ class HybridRetriever:
             按 RRF 融合得分降序排列的 ``MemoryHit`` 列表。
             无结果时返回空列表。
         """
-        # Slice 2+ will implement the actual search logic
-        return []
+        # Step 1: ChromaDB 密集向量检索（带 user_id 筛选）
+        dense_hits = await self._search_dense(user_id, query, top_k)
+
+        # Step 2: BM25 全文检索
+        # （将在后续 slice 中实现）
+
+        # Step 3: RRF 融合
+        # （将在后续 slice 中实现）
+
+        return dense_hits
+
+    async def _search_dense(
+        self,
+        user_id: int,
+        query: str,
+        top_k: int,
+    ) -> list[MemoryHit]:
+        """ChromaDB 密集检索 — 按 user_id 筛选 + 余弦距离排序。"""
+        try:
+            raw = self._chroma_collection.query(
+                query_texts=[query],
+                n_results=top_k * 2,  # 多取一些供 RRF 融合
+                where={"user_id": user_id},
+            )
+        except Exception:
+            logger.warning("HybridRetriever: ChromaDB query failed", exc_info=True)
+            return []
+
+        documents = raw.get("documents", [[]])[0]
+        metadatas = raw.get("metadatas", [[]])[0]
+        distances = raw.get("distances", [[None] * len(documents)])[0]
+
+        if not documents:
+            return []
+
+        hits: list[MemoryHit] = []
+        for i, doc in enumerate(documents):
+            md = metadatas[i] if metadatas and i < len(metadatas) else {}
+            hits.append({
+                "content": doc,
+                "type": md.get("type", "fact"),
+                "source_msg_id": md.get("source_msg_id", ""),
+                "thread_id": md.get("thread_id", ""),
+                "score": 0.0,  # Slice 4: RRF
+                "distance": distances[i] if distances and i < len(distances) else None,
+                "bm25_score": None,
+            })
+        return hits

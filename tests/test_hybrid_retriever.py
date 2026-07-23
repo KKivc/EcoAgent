@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -18,8 +19,6 @@ from ecoagent.memory.hybrid_retriever import HybridRetriever, MemoryHit
 @pytest.fixture
 def mock_chroma():
     """Mock ChromaDB Collection — 仅 mock query() 方法。"""
-    from unittest.mock import AsyncMock, MagicMock
-
     collection = MagicMock()
     collection.query = MagicMock(return_value={
         "documents": [[]],
@@ -33,8 +32,6 @@ def mock_chroma():
 @pytest.fixture
 def mock_bm25():
     """Mock BM25Index."""
-    from unittest.mock import AsyncMock, MagicMock
-
     index = MagicMock()
     index.search = AsyncMock(return_value=[])
     return index
@@ -111,3 +108,64 @@ class TestMemoryHitTypedDict:
         }
         assert hit["distance"] is None
         assert hit["bm25_score"] == 0.8
+
+
+# ═══════════════════════════════════════════════════════════
+# Slice 2: ChromaDB (dense) search path
+# ═══════════════════════════════════════════════════════════
+
+
+class TestChromaSearch:
+    """ChromaDB 密集向量检索路径。"""
+
+    @pytest.mark.asyncio
+    async def test_chroma_returns_results_mapped_to_memory_hit(self, mock_chroma, mock_bm25):
+        """ChromaDB 返回结果 → 正确映射到 MemoryHit。"""
+        mock_chroma.query.return_value = {
+            "documents": [["华为手机很好用", "苹果价格偏高"]],
+            "metadatas": [[
+                {"type": "fact", "source_msg_id": "m1", "thread_id": "t1"},
+                {"type": "preference", "source_msg_id": "m2", "thread_id": "t1"},
+            ]],
+            "distances": [[0.15, 0.32]],
+            "ids": [["id1", "id2"]],
+        }
+
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        results = await hr.search(user_id=1, query="华为", top_k=5)
+
+        assert len(results) == 2
+        # 按 distance 升序排列（最近匹配在前）
+        assert results[0]["content"] == "华为手机很好用"
+        assert results[0]["type"] == "fact"
+        assert results[0]["source_msg_id"] == "m1"
+        assert results[0]["thread_id"] == "t1"
+        assert results[0]["distance"] == 0.15
+        assert results[0]["bm25_score"] is None
+
+        assert results[1]["type"] == "preference"
+        assert results[1]["distance"] == 0.32
+
+    @pytest.mark.asyncio
+    async def test_chroma_query_called_with_user_id_filter(self, mock_chroma, mock_bm25):
+        """调用 ChromaDB.query() 时传入 user_id 筛选。"""
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        await hr.search(user_id=42, query="手机", top_k=3)
+
+        mock_chroma.query.assert_called_once()
+        _call_kwargs = mock_chroma.query.call_args.kwargs or mock_chroma.query.call_args[1]
+        # 检查 where 参数包含 user_id
+        assert _call_kwargs.get("where") == {"user_id": 42}
+
+    @pytest.mark.asyncio
+    async def test_chroma_empty_returns_empty(self, mock_chroma, mock_bm25):
+        """ChromaDB 无结果 → 忽略 BM25 → 空列表。"""
+        mock_chroma.query.return_value = {
+            "documents": [[]],
+            "metadatas": [[]],
+            "distances": [[]],
+            "ids": [[]],
+        }
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        results = await hr.search(user_id=1, query="不存在的内容", top_k=5)
+        assert results == []
