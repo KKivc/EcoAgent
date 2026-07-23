@@ -18,7 +18,7 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_TIMEOUT = 30.0
+_DEFAULT_TIMEOUT = 120.0
 
 
 class ApiClient:
@@ -144,6 +144,20 @@ class ApiClient:
         except Exception:
             logger.warning("delete_document() failed", exc_info=True)
             return False
+
+    # ── KB: Search ──────────────────────────────────────
+
+    async def search_documents(self, query: str, top_k: int = 5) -> list[dict[str, Any]]:
+        """搜索知识库。"""
+        try:
+            params = {"query": query, "top_k": top_k}
+            resp = await self._async_client.get("/kb/search", params=params)
+            resp.raise_for_status()
+            data = resp.json()
+            return data.get("results", [])
+        except Exception:
+            logger.warning("search_documents() failed", exc_info=True)
+            return []
 
     # ── Health ───────────────────────────────────────────
 

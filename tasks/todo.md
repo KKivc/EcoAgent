@@ -19,9 +19,9 @@ Plan-04 目标：搭建 REST API 和 Web UI，使 EcoAgent 可通过浏览器访
 4.1 ──→ 4.4
 4.2 ──→ 4.5 ──→ 4.6 (三层记忆)
 4.3 ──→ 4.7
-4.4 ──→ 4.8
+4.4 ──→ 4.8（已取消，inline trace 替代）
 4.6 ──→ 4.7
-4.7, 4.8, 4.9 ──→ 4.10
+4.7, 4.9 ──→ 4.10
 ```
 
 ---
@@ -573,44 +573,10 @@ uv run streamlit run ui/Home.py                # 手动验证
 
 ---
 
-## Task 4.8: Streamlit Trace Dashboard
+## Task 4.8: Streamlit Trace Dashboard ❌ 已取消
 
-**Description:** Trace 可视化页面。
-**测试策略:** 手动测试。
-
-**Acceptance criteria:**
-- [ ] `ui/pages/01_Trace_Dashboard.py` 创建：
-  - **页面标题**: "📊 Trace Dashboard"
-  - **会话选择器**: `st.selectbox` 下拉所有有 trace 的 thread_id（通过 GET /api/metrics 或遍历已知 ID）
-  - **汇总统计卡片**（选择后显示）:
-    - 总耗时（ms），总 tokens，步骤数，错误数
-    - 耗时分布: `st.bar_chart(steps.map(latency_ms))`
-  - **步骤表格**:
-    - 列: 步骤名 | 类型 | 耗时(ms) | Token | 状态（✅/❌）
-    - 点击行展开详情:
-      - Input（等宽字体），Output（等宽字体）
-      - 工具调用: 每个工具显示 name + ```json args``` + result
-      - 错误详情（红色高亮）
-  - **无数据**: 显示 "暂无 Trace 记录，请先进行一次对话。"
-  - **刷新按钮**: `st.button` 重新请求
-
-**手动测试 checklist:**
-```
-[ ] 页面加载，显示 "暂无 Trace 记录"
-[ ] 完成一次对话后刷新页面，看到 trace 列表
-[ ] 选择一个 thread_id，看到汇总统计
-[ ] 点击某一步骤，展开看到 input/output
-[ ] 看到工具调用详情
-[ ] 有 Worker 错误时步骤标红
-```
-
-**Verification:**
-```bash
-uv run streamlit run ui/Home.py  # 导航到 Trace Dashboard
-```
-
-**Files likely touched:**
-- `ui/pages/01_Trace_Dashboard.py` — 新建
+**理由:** Trace 信息已通过 Home.py 的 inline Live Dissect 直接展示在每条 AI 回复下方，可查看路由决策、Worker 执行、工具调用链和每步耗时。独立 Trace 页面内容与之重复，当前阶段无必要。
+- `ui/pages/01_Trace_Dashboard.py` — **不创建**
 
 ---
 
@@ -620,7 +586,7 @@ uv run streamlit run ui/Home.py  # 导航到 Trace Dashboard
 **测试策略:** 手动测试。
 
 **Acceptance criteria:**
-- [ ] `ui/pages/03_Knowledge_Base.py` 创建：
+- [x] `ui/pages/03_Knowledge_Base.py` 创建：
   - **文档上传区**:
     - `st.file_uploader("上传知识库文档", type=["md","pdf","docx","txt"])`
     - 前端文件大小校验：`if file.size > 10 * 1024 * 1024: st.error("文件过大")`
@@ -667,13 +633,13 @@ uv run streamlit run ui/Home.py  # 导航到 Knowledge Base
 - [ ] `uv run pytest tests/ -x -v` 全部通过（现有 568 + 新增 ~25 = ~593）
 - [ ] `uv run ruff check .` 0 errors
 - [ ] `uv run ruff format . --check` 通过
-- [ ] `docs/specs/spec-00-master.md` 更新：
-  - FastAPI 后端 ✅
-  - Streamlit Chat UI ✅
-  - Trace Dashboard ✅
-  - KB Management UI ✅
-  - Memory 注入 ✅
-  - 目录结构图更新（api/ + ui/ 目录）
+  - [ ] `docs/specs/spec-00-master.md` 更新：
+    - FastAPI 后端 ✅
+    - Streamlit Chat UI ✅
+    - Inline Trace（Live Dissect） ✅
+    - KB Management UI ✅
+    - Memory 注入 ✅
+    - 目录结构图更新（api/ + ui/ 目录）
 - [ ] `tasks/todo.md` 所有 Plan-04 task 标记 ✅
 - [ ] `README.md` 撰写：
   - 项目简介（一句话 + 用途）
@@ -687,7 +653,6 @@ uv run streamlit run ui/Home.py  # 导航到 Knowledge Base
   - [ ] 启动 UI `uv run streamlit run ui/Home.py`
   - [ ] 对话测试：输入 "你好" → 获得回复
   - [ ] 对话测试：输入 "给我推荐手机" → 看到商品搜索结果 + Live Dissect Worker 步骤
-  - [ ] Trace Dashboard：看到对话 trace，展开步骤详情
   - [ ] KB 上传：上传一个 .md 文件，成功入库
 
 **Verification:**
@@ -740,7 +705,6 @@ ui/__init__.py
 ui/pages/__init__.py
 ui/api_client.py
 ui/Home.py
-ui/pages/01_Trace_Dashboard.py
 ui/pages/03_Knowledge_Base.py
 README.md
 ```

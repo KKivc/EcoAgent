@@ -1,4 +1,4 @@
-"""KB 路由 — POST /upload, GET /documents, DELETE /documents/{filename}。"""
+"""KB 路由 — POST /upload, GET /documents, GET /search, DELETE /documents/{filename}。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,13 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 
 from ecoagent.api.deps import get_kbrag
-from ecoagent.api.schemas import DocumentItem, DocumentListResponse, UploadResponse
+from ecoagent.api.schemas import (
+    DocumentItem,
+    DocumentListResponse,
+    SearchResponse,
+    SearchResultItem,
+    UploadResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -101,13 +107,42 @@ async def list_documents() -> DocumentListResponse:
             DocumentItem(
                 filename=name,
                 size_bytes=stat.st_size,
-                last_modified=time.strftime(
-                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(stat.st_mtime)
-                ),
+                last_modified=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stat.st_mtime)),
             )
         )
 
     return DocumentListResponse(documents=items, total=len(items))
+
+
+@router.get("/search", response_model=SearchResponse)
+async def search_documents(
+    query: str = "",
+    top_k: int = 5,
+    kbrag=Depends(get_kbrag),
+) -> SearchResponse:
+    """检索知识库（搜索测试区）。"""
+    if not query.strip():
+        return SearchResponse(query=query, results=[], total=0)
+
+    if kbrag is None:
+        return SearchResponse(query=query, results=[], total=0)
+
+    try:
+        raw = kbrag.retrieve_raw(query, top_k=min(top_k, 20))
+    except Exception:
+        logger.warning("KB search failed for query=%s", query, exc_info=True)
+        return SearchResponse(query=query, results=[], total=0)
+
+    results = [
+        SearchResultItem(
+            content=r.get("content", ""),
+            score=r.get("score", 0.0),
+            source=r.get("source", ""),
+            chunk_index=r.get("chunk_index", 0),
+        )
+        for r in raw
+    ]
+    return SearchResponse(query=query, results=results, total=len(results))
 
 
 @router.delete("/documents/{filename}", status_code=204)

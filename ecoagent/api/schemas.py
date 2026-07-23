@@ -10,6 +10,7 @@ class ChatRequest(BaseModel):
 
     message: str = Field(..., min_length=1, description="用户消息内容")
     thread_id: str | None = Field(None, description="对话线程 ID，为空时服务端生成")
+    user_id: int = Field(1, description="用户 ID，默认 1")
 
 
 class ChatResponse(BaseModel):
@@ -74,4 +75,21 @@ class DocumentListResponse(BaseModel):
     """文档列表响应。"""
 
     documents: list[DocumentItem]
+    total: int
+
+
+class SearchResultItem(BaseModel):
+    """KB 检索结果项。"""
+
+    content: str
+    score: float = 0.0
+    source: str = ""
+    chunk_index: int = 0
+
+
+class SearchResponse(BaseModel):
+    """KB 检索响应。"""
+
+    query: str
+    results: list[SearchResultItem]
     total: int

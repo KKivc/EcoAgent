@@ -1,7 +1,7 @@
 # EcoAgent Master Spec
 
 > 整合版。涵盖全部 9 份 sub-spec (S00-S08)，标记已有代码实现状态。
-> 最后更新: 2026-07-22
+> 最后更新: 2026-07-23
 
 ---
 
@@ -12,7 +12,7 @@
 **面试官 5 分钟内看到的:**
 1. **Live Dissect** — 架构图动态高亮 + 多步推理
 2. **Agent 对话** — 复杂问题多步推理/调工具/查 RAG
-3. **Trace Dashboard** — 每步输入/输出/耗时/Token 可展开
+3. **Inline Trace（Live Dissect）** — 每条回复下方展开推理步骤
 4. **Metrics Dashboard** — 基础统计指标（调用次数 / 平均耗时 / Tokens）
 
 **数据来源:** Mock seed 数据（SQLite），不接真实电商 API
@@ -77,8 +77,8 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 | **种子数据** | ecoagent/data/seed.py + ecoagent/seed.py | CLI 入口 + fallback 数据 |
 | **LLM 抽象层** | ecoagent/infra/llm.py | Async LLMClient + OpenAIClient + chat/chat_stream/chat_with_tools |
 | **Trace 系统** | ecoagent/infra/trace.py | TraceStep / AgentTrace / TraceCollector |
-| **Memory Manager** | ecoagent/infra/memory.py | ShortTermMemory (Redis/fakeredis) + LongTermMemory (ChromaDB) — L1+L3 底层存储 |
-| **MemoryPlugin** | ecoagent/agent/memory_integration.py | AgentMemoryPlugin（**中间件式**，Plan-04 过渡实现 → 未来被 Plan-05 三层架构替代） |
+| **MemoryManager** | ecoagent/infra/memory.py | ShortTermMemory (Redis/fakeredis) + LongTermMemory (ChromaDB) — L1+L3 底层存储 |
+| **MemoryPlugin → MemoryTool** | ~~ecoagent/agent/memory_integration.py~~（4.6.5 已删除） → ecoagent/tools/memory.py | 中间件式已重构为 Agent 内嵌 MemoryTool + WorkingMemory State |
 | **Prompt Manager** | ecoagent/infra/prompt_manager.py | load(name) 加载 prompts/*.md |
 | **Agent 引擎** | ecoagent/agent/__init__.py | **Supervisor-Worker 多 Agent 架构** — Supervisor 路由 (product/order/policy/mixed/general) → ProductAgent/OrderAgent/PolicyAgent → Synthesize |
 | **Tool 接口** | ecoagent/tools/base.py | BaseTool / ToolSpec |
@@ -88,7 +88,8 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 | **Logistics Tool** | ecoagent/tools/logistics.py | LogisticsTrackTool |
 | **KB Search Tool** | ecoagent/tools/kb_search.py | KBSearchTool |
 | **Membership Tool** | ecoagent/tools/membership.py | MembershipQueryTool |
-| **Tools 入口** | ecoagent/tools/__init__.py | 含 `create_registry` + 6 个 functional tools + `TOOL_DEFINITIONS` |
+| **Memory Tool** | ecoagent/tools/memory.py | MemoryTool — save_message/recall/get_user_profile |
+| **Tools 入口** | ecoagent/tools/__init__.py | 含 `create_registry` + functional tools + `TOOL_DEFINITIONS` |
 | **Parser 接口** | ecoagent/rag/parser/base.py | BaseParser / ParseResult |
 | **Parser 实现** | ecoagent/rag/parser/converter.py + base.py + _table_utils.py | **MarkItDown 统一转换器**（替换三套旧 Parser） |
 | **Chunker** | ecoagent/rag/chunker.py | 标题结构感知的 Chunker（heading_path + VLM 描述注入） |
@@ -102,22 +103,22 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 | **Supervisor 升级** | ecoagent/agent/state.py + graph.py + supervisor.py + agents/ | **多 Agent 编排** — LLM 路由 + Worker Dispatch + 合成 (Task 3.1-3.4 ✅) |
 | **Worker Agents** | ecoagent/agent/agents/{product,order,policy}.py | 三个领域 Agent, 独立 ReAct 循环 + 限定 tool 范围 (Task 3.3 ✅) |
 | **Agent Checkpoint** | ecoagent/agent/checkpoint.py | LangGraph MemorySaver + thread_id 恢复 (Task 3.5 ✅) |
-| **全部测试** | tests/*.py | 31 个测试文件 |
+| **FastAPI 后端** | ecoagent/api/ | main.py + schemas.py + deps.py + routes/ (chat/trace/metrics/kb) |
+| **L1 会话快存增强** | ecoagent/infra/memory.py | msg_id 索引 + tag 系统 (Task 4.6.1 ✅) |
+| **L2 WorkingMemory** | ecoagent/agent/state.py + graph.py | WorkingMemory 嵌入 LangGraph State (Task 4.6.2 ✅) |
+| **L3 蒸馏管道** | ecoagent/memory/distiller.py + bm25_index.py | LLM 提取 → ChromaDB + SQLite FTS5 (Task 4.6.3 ✅) |
+| **L3 HybridRetriever** | ecoagent/memory/hybrid_retriever.py | Dense+BM25 RRF 融合 + 原文回跳 (Task 4.6.4 ✅) |
+| **Agent 内嵌** | ecoagent/tools/memory.py + graph.py | MemoryTool 替代 AgentMemoryPlugin (Task 4.6.5 ✅) |
+| **Chat UI** | ui/Home.py + Live Dissect | Streamlit 对话页面 — 消息气泡 + Live Dissect 推理展示 (Task 4.7 ✅) |
+| **KB UI** | ui/pages/03_Knowledge_Base.py | Streamlit 知识库管理 — 上传/列表/删除/搜索 (Task 4.9 ✅) |
+| **全部测试** | tests/*.py | 31 个测试文件，709 用例全部通过 |
 
 ### ⬜ 未实现模块（按优先级）
 
-| 模块 | 文件/说明 | 前置 | Plan |
+| 模块 | 文件/说明 | 前置 | Task |
 |---|---|---|---|
-| **FastAPI 后端** | ecoagent/api/main.py + schemas.py + routes | ✅ 已完成 | Plan-04 ✅ |
-| **Memory 集成(初始)** | AgentMemoryPlugin | ✅ 已完成(middleware 版) | 4.5 ✅ |
-| **Chat UI** | ui/Home.py + Live Dissect | API | 4.6-4.7 |
-| **Trace Dashboard** | ui/pages/01_Trace_Dashboard.py | API + Trace | 4.7 |
-| **KB UI** | ui/pages/03_Knowledge_Base.py | KBRAG + API | 4.8 |
-| **L1 会话快存增强** | msg_id 索引 + tag 系统 | Memory | 5.1 |
-| **L2 工作区** | WorkingMemory 嵌入 State | Agent | 5.2 |
-| **L3 蒸馏管道** | 切块→LLM提取→双路入库 | L1 | 5.3 |
-| **L3 Hybrid Retriever** | Dense+BM25 RRF + 原文回跳 | L3 | 5.4 |
-| **Agent 内嵌** | 中间件→State+Tool | L1+L2+L3 | 5.5 |
+| **Trace Dashboard** | ~~ui/pages/01_Trace_Dashboard.py~~ | 已取消，inline Live Dissect 替代 | ❌ 4.8 |
+| **全量回归 + 文档** | README.md, spec 更新 | 全部前置 | 4.10 |
 
 ---
 
@@ -215,21 +216,21 @@ L1 原始对话
 ### 迁移路径
 
 ```
-当前 (Plan-04):
-  API → AgentMemoryPlugin(middleware) → Graph.invoke()
+当前 (Plan-04, Task 4.6):
+  API → Graph.invoke(Agent 内嵌 Memory Tool + WorkingMemory)
 
-Step 1 (5.1):
+Step 1 (4.6.1 ✅):
   L1 增强 msg_id
 
-Step 2 (5.2):  
+Step 2 (4.6.2 ✅):
   L2 WorkingMemory 嵌入 State
 
-Step 3 (5.3-5.4):
+Step 3 (4.6.3-4.6.4 ✅):
   L3 蒸馏管道 + Hybrid Retriever
 
-最终 (5.5):
+最终 (4.6.5 ✅):
+  AgentMemoryPlugin 删除, MemoryTool 内嵌
   API → Graph.invoke(Agent 内嵌 Memory Tool + WorkingMemory)
-  AgentMemoryPlugin 删除
 ```
 
 ---
@@ -356,7 +357,7 @@ cancel_order(session, order_no) → tuple[bool, str]
 get_user_membership(session, user_id) → dict
 ```
 
-### ✅ 已有测试（31 个测试文件，588 用例全部通过）
+### ✅ 已有测试（31 个测试文件，709 用例全部通过）
 
 | 测试文件 | 覆盖内容 |
 |---|---|
@@ -366,7 +367,7 @@ get_user_membership(session, user_id) → dict
 | test_seed.py | Mock 数据生成 |
 | test_llm.py | LLM 三层抽象 |
 | test_trace.py | TraceStep/AgentTrace |
-| test_memory.py | ShortTerm + LongTerm |
+| test_memory.py | ShortTerm + LongTerm (L1+L3) |
 | test_prompt_manager.py | Prompt 加载 |
 | test_agent.py | Agent 图 + 工具执行（50+ 用例） |
 | test_registry.py | 工具注册/发现 |
@@ -448,7 +449,7 @@ class BaseTool(ABC):
 E:\EcoAgent\
 ├── pyproject.toml
 ├── docker-compose.yml          # ✅ Neo4j + Redis（Plan-02）
-├── README.md                    # ⬜
+├── README.md                    # ⬜ Task 4.10
 ├── .gitignore
 ├── .env.example
 │
@@ -459,10 +460,11 @@ E:\EcoAgent\
 │   │
 │   ├── agent/
 │   │   ├── __init__.py          # ✅ Supervisor + 旧版 Agent（向后兼容）
-│   │   ├── graph.py             # ✅ Supervisor Graph 构建
-│   │   ├── state.py             # ✅ SupervisorState
+│   │   ├── graph.py             # ✅ Supervisor Graph 构建（含 Memory Tool 注入）
+│   │   ├── state.py             # ✅ SupervisorState + WorkingMemory
 │   │   ├── supervisor.py        # ✅ LLM 路由 Node
 │   │   ├── legacy.py            # ✅ CustomerServiceAgent（向后兼容）
+│   │   ├── checkpoint.py        # ✅ LangGraph MemorySaver
 │   │   └── agents/
 │   │       ├── __init__.py      # ✅ Agent Registry + WORKER_TOOLS
 │   │       ├── base.py          # ✅ BaseWorkerAgent
@@ -472,17 +474,27 @@ E:\EcoAgent\
 │   │
 │   ├── api/
 │   │   ├── __init__.py          # ✅
-│   │   ├── main.py              # ⬜ FastAPI 入口
-│   │   ├── schemas.py           # ⬜ Pydantic 模型
-│   │   ├── chat_routes.py       # ⬜ 对话 API
-│   │   ├── trace_routes.py      # ⬜ Trace API
-│   │   ├── metrics_routes.py    # ⬜ 基础统计 API（调用次数/耗时/Tokens）
-│   │   ├── kb_routes.py         # ⬜ 知识库 API
+│   │   ├── main.py              # ✅ FastAPI 入口
+│   │   ├── deps.py              # ✅ 依赖注入
+│   │   ├── schemas.py           # ✅ Pydantic 模型
+│   │   └── routes/
+│   │       ├── __init__.py      # ✅ 路由聚合
+│   │       ├── chat.py          # ✅ 对话 API
+│   │       ├── trace.py         # ✅ Trace API
+│   │       ├── metrics.py       # ✅ 基础统计 API
+│   │       └── kb.py            # ✅ 知识库 API
+│   │
+│   ├── memory/
+│   │   ├── __init__.py          # ✅
+│   │   ├── distiller.py         # ✅ SessionDistiller (Task 4.6.3)
+│   │   ├── bm25_index.py        # ✅ BM25Index (Task 4.6.3)
+│   │   └── hybrid_retriever.py  # ✅ HybridRetriever (Task 4.6.4)
 │   │
 │   ├── tools/                   # ✅ 全部完成
 │   │   ├── __init__.py
 │   │   ├── base.py
 │   │   ├── registry.py
+│   │   ├── memory.py            # ✅ MemoryTool (Task 4.6.5)
 │   │   ├── product.py
 │   │   ├── order.py
 │   │   ├── logistics.py
@@ -519,13 +531,13 @@ E:\EcoAgent\
 │       ├── repository.py
 │       └── seed.py
 │
-├── ui/                           # ⬜ 全部新建
-│   ├── Home.py
+├── ui/                           # ✅ Task 4.7, 4.9
+│   ├── Home.py                  # ⬜
 │   └── pages/
-│       ├── 01_Trace_Dashboard.py
-│       └── 03_Knowledge_Base.py
+│       ├── 01_Trace_Dashboard.py # ⬜
+│       └── 03_Knowledge_Base.py  # ✅
 │
-├── tests/                        # ✅ 22 个测试文件
+├── tests/                        # ✅ 31 个文件, 709 用例
 ├── docs/
 │   ├── specs/                    # ✅ 原 spec 保留参考
 │   └── adr/                      # ⬜
