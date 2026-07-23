@@ -27,9 +27,13 @@ SYNTHESIZE_PROMPT = _sections[0]
 GENERAL_PROMPT = _sections[1] if len(_sections) > 1 else ""
 """System prompt for general (chitchat/greeting) intent."""
 
+DISTILL_PROMPT = _read_prompt("distill")
+"""System prompt for SessionDistiller — fact/preference/profile extraction."""
+
 __all__ = [
     "EXTRACT_SYSTEM_PROMPT",
     "ROUTING_SYSTEM_PROMPT",
     "SYNTHESIZE_PROMPT",
     "GENERAL_PROMPT",
+    "DISTILL_PROMPT",
 ]

@@ -1,10 +1,8 @@
 """Supervisor 图构建 — build_supervisor_graph"""
 
-from __future__ import annotations
-
 import asyncio
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Optional
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, StateGraph
@@ -121,7 +119,7 @@ def _make_worker_nodes(
 
         async def _execute(
             state: SupervisorState,
-            config: RunnableConfig | None = None,
+            config: Optional[RunnableConfig] = None,
             _worker=worker,
             _name=name,
         ) -> dict[str, Any]:
@@ -173,8 +171,8 @@ def _make_worker_nodes(
 
 async def _synthesize(
     state: SupervisorState,
-    llm_client: LLMClient | None = None,
-    config: RunnableConfig | None = None,
+    llm_client: Optional[LLMClient] = None,
+    config: Optional[RunnableConfig] = None,
 ) -> dict[str, Any]:
     """合成节点 — 整合 Worker 结果生成最终回复。"""
     worker_results = state.get("worker_results", {})
@@ -312,7 +310,7 @@ def _build_reasoning_trail(
 def _save_conversation(
     state: SupervisorState,
     response_text: str,
-    config: RunnableConfig | None = None,
+    config: Optional[RunnableConfig] = None,
 ) -> None:
     """将本轮对话保存到 L1（通过 MemoryTool.save_message）。
 
@@ -404,7 +402,7 @@ async def _plan_dispatch(state: SupervisorState) -> dict[str, Any]:
 
 async def _extract_entities(
     state: SupervisorState,
-    config: RunnableConfig | None = None,
+    config: Optional[RunnableConfig] = None,
 ) -> dict[str, Any]:
     """实体提取节点 — 从 MemoryTool 加载用户画像和检索记忆，注入上下文。
 
@@ -498,7 +496,7 @@ def build_supervisor_graph(
 
         async def _synthesize_with_llm(
             state: SupervisorState,
-            config: RunnableConfig | None = None,
+            config: Optional[RunnableConfig] = None,
         ) -> dict[str, Any]:
             return await _synthesize(state, llm_client=llm_client, config=config)
 

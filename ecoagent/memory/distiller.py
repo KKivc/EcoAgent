@@ -23,19 +23,9 @@ from typing import Any
 from uuid import uuid4
 
 from ecoagent.infra.llm import LLMClient, Message
+from ecoagent.infra.prompts import DISTILL_PROMPT
 
 logger = logging.getLogger(__name__)
-
-# LLM 提取提示词 — 要求返回结构化 JSON
-DISTILL_PROMPT = """你是一个对话知识提取器。从以下对话中提取：
-- facts: 事实性信息列表（用户陈述的客观事实）
-- preferences: 用户偏好列表（用户的喜好/倾向）
-- summary: 一句话对话摘要
-- questions: 用户提出的问题列表
-
-只返回 JSON，格式为：
-{"facts": ["..."], "preferences": ["..."], "summary": "...", "questions": ["..."]}
-没有提取到时返回空数组或空字符串。"""
 
 
 class SessionDistiller:
@@ -62,20 +52,23 @@ class SessionDistiller:
         thread_id: str,
         user_msg: str,
         assistant_msg: str,
+        user_id: int = 0,
         turn: int = 0,
         source_msg_ids: tuple[str, str] | None = None,
     ) -> list[str]:
         """对单轮对话执行轻量蒸馏。
 
         流程:
-            1. 调用 LLM 提取事实/偏好/摘要/问题
+            1. 调用 LLM 提取事实/偏好/摘要/问题/画像
             2. 每条提取结果写入 ChromaDB
-            3. 返回写入的 chunk_id 列表
+            3. 画像合并写入 SQLite User 表
+            4. 返回写入的 chunk_id 列表
 
         Args:
             thread_id: 会话 ID。
             user_msg: 用户消息内容。
             assistant_msg: 助手回复内容。
+            user_id: 用户 ID（用于画像写入 User 表）。
             turn: 轮次序号（用于 metadata）。
             source_msg_ids: (user_msg_id, assistant_msg_id) 可选，用于原文回跳。
 
@@ -112,17 +105,15 @@ class SessionDistiller:
             metadatas_list = []
             ids = []
 
+            # 显式映射表，避免 rstrip 字符集语义陷阱
+            TYPE_LABEL_MAP = {"facts": "fact", "preferences": "preference", "questions": "question"}
             for fact_type in ("facts", "preferences", "questions"):
                 items = parsed.get(fact_type, [])
                 for item in items:
                     if not item or not item.strip():
                         continue
                     doc_id = f"chunk_{thread_id}_{uuid4().hex[:8]}"
-                    type_label = fact_type.rstrip("es")  # facts→fact, preferences→preference
-                    if type_label == "preferenc":
-                        type_label = "preference"
-                    if type_label == "question":
-                        type_label = "question"
+                    type_label = TYPE_LABEL_MAP.get(fact_type, "fact")
                     documents.append(item)
                     metadatas_list.append({
                         "type": type_label,
@@ -157,6 +148,44 @@ class SessionDistiller:
                 ids=ids,
                 metadatas=metadatas_list,
             )
+
+            # Step 3: 画像写入/合并到 SQLite User 表
+            profile = parsed.get("profile")
+            if profile and self._session_factory and user_id:
+                try:
+                    from ecoagent.data.models import User
+                    async with self._session_factory() as session:
+                        user = await session.get(User, user_id)
+                        if user is None:
+                            user = User(
+                                id=user_id,
+                                name=profile.get("name", f"用户{user_id}"),
+                            )
+                            session.add(user)
+
+                        if profile.get("name"):
+                            user.name = profile["name"]
+                        if profile.get("level"):
+                            user.level = profile["level"]
+
+                        existing = {}
+                        if user.preferences:
+                            try:
+                                existing = json.loads(user.preferences)
+                            except (json.JSONDecodeError, TypeError):
+                                existing = {}
+
+                        if profile.get("tags"):
+                            existing_tags = set(existing.get("tags", []))
+                            existing["tags"] = list(existing_tags | set(profile["tags"]))
+
+                        if profile.get("description"):
+                            existing["description"] = profile["description"]
+
+                        user.preferences = json.dumps(existing, ensure_ascii=False)
+                        await session.commit()
+                except Exception as e:
+                    logger.warning("Distiller: failed to save profile for user %s: %s", user_id, e)
 
             return chunk_ids
 

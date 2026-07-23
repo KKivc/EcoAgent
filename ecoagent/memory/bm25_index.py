@@ -138,7 +138,7 @@ class BM25Index:
                     }
                 )
         except aiosqlite.OperationalError:
-            pass
+            logger.warning("BM25Index.search FTS5 MATCH failed for query '%s' — falling back to LIKE", query[:50])
 
         # 策略 2: 如果 MATCH 无结果，降级为 LIKE 子串匹配（支持中文等 CJK 文本）
         if not results:

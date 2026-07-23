@@ -82,6 +82,7 @@ class TestPromptManager:
             "synthesize",
             "vlm",
             "extract_system",
+            "distill",
         }
 
     def test_all_prompts_all_non_empty(self):

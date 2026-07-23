@@ -74,19 +74,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # 运行时配置（供 graph 执行上下文使用）
     app.state.cfg = cfg
 
-    # MemoryPlugin（容错：初始化失败 = None）
-    try:
-        from ecoagent.agent.memory_integration import AgentMemoryPlugin
-
-        app.state.memory_plugin = AgentMemoryPlugin(
-            cfg,
-            llm_client=app.state.llm_client,
-        )
-    except Exception:
-        logger.warning("Failed to initialize AgentMemoryPlugin", exc_info=True)
-        app.state.memory_plugin = None
-
-    # MemoryTool（供 graph 内部使用，逐步取代 AgentMemoryPlugin）
+    # MemoryTool（封装 STM + LTM + HybridRetriever，供 graph 内部使用）
     try:
         from ecoagent.infra.memory import LongTermMemory, ShortTermMemory
         from ecoagent.memory.bm25_index import BM25Index
@@ -148,13 +136,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     yield
 
     # ── Shutdown ──
-    memory_plugin = getattr(app.state, "memory_plugin", None)
-    if memory_plugin is not None:
-        try:
-            await memory_plugin.close()
-        except Exception:
-            logger.warning("Failed to close AgentMemoryPlugin", exc_info=True)
-
     # MemoryTool 清理
     memory_tool = getattr(app.state, "memory_tool", None)
     if memory_tool is not None:

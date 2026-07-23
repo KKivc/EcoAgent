@@ -52,16 +52,10 @@ def get_config(request: Request) -> Any:
     return request.app.state.cfg
 
 
-def get_memory_plugin(request: Request) -> Any:
-    """从 ``app.state`` 获取记忆插件（可能为 None）。"""
-    return getattr(request.app.state, "memory_plugin", None)
-
-
 def get_memory_tool(request: Request) -> Any:
     """从 ``app.state`` 获取 MemoryTool 实例（可能为 None）。
 
-    MemoryTool 取代 AgentMemoryPlugin（Task 4.6.5），
-    供 graph 内部节点使用。
+    MemoryTool 供 graph 内部节点使用。
     """
     return getattr(request.app.state, "memory_tool", None)
 
