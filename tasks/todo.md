@@ -239,7 +239,7 @@ uv run pytest tests/test_api_chat.py -x -v
 
 ---
 
-## Task 4.6: 三层记忆架构 — WorkingMemory + 蒸馏 + Agent 内嵌
+## Task 4.6: 三层记忆架构 — WorkingMemory + 蒸馏 + Agent 内嵌 ✅
 
 **Description:** 将 Task 4.5 的中间件式 MemoryPlugin 重构为 L1(Redis 会话态)+L2(State 工作区)+L3(蒸馏长期记忆)三层体系，嵌入 LangGraph Agent 内部。
 **测试策略:** 单元测试 mock L1/L2/L3 各层接口；集成测试验证 Agent 内嵌后 chat 流程。
@@ -457,18 +457,18 @@ uv run pytest tests/test_agent_memory_tool.py -x -v  # 新增
 
 ---
 
-### 4.6.6 全量回归 + 清理
+### 4.6.6 全量回归 + 清理 ✅
 
 **Description:** 全部测试通过、死代码清理、spec/todo 更新。
 
 **Acceptance criteria:**
-- [ ] `uv run pytest tests/ -x -v` 全部通过
-- [ ] `uv run ruff check .` 0 errors
-- [ ] `uv run ruff format . --check` 通过
+- [x] `uv run pytest tests/ -x -v` 全部通过
+- [x] `uv run ruff check .` 0 errors
+- [x] `uv run ruff format . --check` 通过
 - [x] 删除 `ecoagent/agent/memory_integration.py`（4.6.5 已删）
 - [x] 删除 `ecoagent/api/deps.py` 中 `get_memory_plugin`（4.6.5 已删）
-- [ ] `docs/specs/spec-00-master.md` 更新三层记忆架构图
-- [ ] `tasks/todo.md` Task 4.6 全部标记 ✅
+- [x] `docs/specs/spec-00-master.md` 更新三层记忆架构图
+- [x] `tasks/todo.md` Task 4.6 全部标记 ✅
 
 **Verification:**
 ```bash
@@ -499,9 +499,9 @@ uv run ruff format . --check
 **测试策略:** 手动测试 checklist（Streamlit 不适合自动化）；API Client 层 1 个紧凑测试文件。
 
 **Acceptance criteria:**
-- [ ] `ui/__init__.py` 创建（空包文件）
-- [ ] `ui/pages/__init__.py` 创建（空包文件）
-- [ ] `ui/api_client.py` 创建，httpx 客户端封装：
+- [x] `ui/__init__.py` 创建（空包文件）
+- [x] `ui/pages/__init__.py` 创建（空包文件）
+- [x] `ui/api_client.py` 创建，httpx 客户端封装：
   - `class ApiClient(base_url: str)` — 封装所有 API 调用
   - `async chat(message, thread_id) → ChatResponse`
   - `async get_trace(thread_id) → dict`
@@ -511,7 +511,7 @@ uv run ruff format . --check
   - `async delete_document(filename) → None`
   - `health_check() → bool`
   - 调用失败时返回 None（UI 层处理空状态）
-- [ ] `ui/Home.py` 创建，Streamlit 主页面：
+- [x] `ui/Home.py` 创建，Streamlit 主页面：
   - **侧边栏**: "新建对话" 按钮 + 当前 session 的对话列表（thread_id → 首条消息摘要）
     - "新建对话" → 生成新 thread_id，重置消息列表
     - 点击历史对话 → 切换 thread_id，加载历史消息
@@ -541,7 +541,7 @@ uv run ruff format . --check
     - Health check 失败 → 横幅 "⚠️ 后端服务未连接"
     - Chat 请求失败 → 保留消息 + toast 提示
     - 超时 → 提示 "请求超时，请重试"
-- [ ] `tests/test_api_client.py` 创建（测试 API 客户端层）：
+- [x] `tests/test_api_client.py` 创建（测试 API 客户端层）：
   - `test_chat_returns_response` — mock httpx → 返回解析结果
   - `test_chat_failure_returns_none` — mock httpx 异常 → 返回 None
   - `test_health_check` — mock httpx 200/异常 → True/False

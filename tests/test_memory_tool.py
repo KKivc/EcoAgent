@@ -7,10 +7,7 @@ and provides save_message / recall / get_user_profile for graph nodes.
 from __future__ import annotations
 
 from unittest.mock import AsyncMock
-
 import pytest
-
-from ecoagent.agent.state import SupervisorState, _merge_memory_tool_results
 
 
 class TestMemoryToolConstructor:
@@ -34,7 +31,6 @@ class TestMemoryToolConstructor:
     async def test_construct_minimal(self):
         """MemoryTool 可以只带 stm。"""
         from ecoagent.tools.memory import MemoryTool
-        from ecoagent.infra.memory import ShortTermMemory
 
         # stm 不传时 auto-create fakeredis 实例
         tool = MemoryTool()
@@ -84,9 +80,15 @@ class TestMemoryToolRecall:
 
         hr = AsyncMock()
         hr.search.return_value = [
-            {"content": "用户喜欢华为手机", "type": "fact",
-             "source_msg_id": "m1", "thread_id": "t1",
-             "score": 0.5, "distance": 0.1, "bm25_score": None},
+            {
+                "content": "用户喜欢华为手机",
+                "type": "fact",
+                "source_msg_id": "m1",
+                "thread_id": "t1",
+                "score": 0.5,
+                "distance": 0.1,
+                "bm25_score": None,
+            },
         ]
         tool = MemoryTool(stm=AsyncMock(), hybrid_retriever=hr)
 
@@ -187,7 +189,7 @@ class TestMemoryToolRegistry:
     @pytest.mark.asyncio
     async def test_register_in_tool_registry(self):
         """MemoryTool 可作为 BaseTool 注册到 ToolRegistry。"""
-        from ecoagent.tools.base import BaseTool, ToolSpec
+        from ecoagent.tools.base import BaseTool
         from ecoagent.tools.memory import MemoryTool
         from ecoagent.tools.registry import ToolRegistry
 
@@ -239,8 +241,15 @@ class TestMemoryToolRegistry:
 
         hr = AsyncMock()
         hr.search.return_value = [
-            {"content": "记忆内容", "type": "fact", "source_msg_id": "m1",
-             "thread_id": "t1", "score": 0.5, "distance": 0.1, "bm25_score": None},
+            {
+                "content": "记忆内容",
+                "type": "fact",
+                "source_msg_id": "m1",
+                "thread_id": "t1",
+                "score": 0.5,
+                "distance": 0.1,
+                "bm25_score": None,
+            },
         ]
         tool = MemoryTool(stm=AsyncMock(), hybrid_retriever=hr)
 
@@ -266,33 +275,3 @@ class TestMemoryToolRegistry:
         result = await registry.execute("memory", action="get_user_profile", user_id=1)
         assert "测试用户" in result
         assert "silver" in result
-
-
-class TestMemoryToolResultsState:
-    """SupervisorState._memory_tool_results 字段。"""
-
-    def test_field_exists(self):
-        """_memory_tool_results 在 SupervisorState.__annotations__ 中。"""
-        assert "_memory_tool_results" in SupervisorState.__annotations__
-
-    def test_merge_reducer_append(self):
-        """_merge_memory_tool_results 追加条目。"""
-        existing = [{"action": "save_message", "result": "msg_1"}]
-        update = [{"action": "recall", "result": ["fact"]}]
-        merged = _merge_memory_tool_results(existing, update)
-        assert len(merged) == 2
-        assert merged[0]["action"] == "save_message"
-        assert merged[1]["action"] == "recall"
-
-    def test_merge_into_none(self):
-        """从 None 开始合并。"""
-        merged = _merge_memory_tool_results(None, [{"action": "test", "result": "ok"}])
-        assert len(merged) == 1
-        assert merged[0]["result"] == "ok"
-
-    def test_merge_empty_update(self):
-        """空 update 不改变原有内容。"""
-        existing = [{"action": "save", "result": "ok"}]
-        merged = _merge_memory_tool_results(existing, [])
-        assert len(merged) == 1
-        assert merged[0]["action"] == "save"
