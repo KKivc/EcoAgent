@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from datetime import datetime, timezone
@@ -13,6 +14,8 @@ from langchain_core.messages import BaseMessage as LangChainBaseMessage
 from ecoagent.agent.state import SupervisorState
 from ecoagent.infra.llm import LLMClient, Message
 from ecoagent.infra.prompts import ROUTING_SYSTEM_PROMPT
+
+logger = logging.getLogger(__name__)
 
 
 def _format_chat_history(messages: list[LangChainBaseMessage]) -> str:
@@ -167,6 +170,13 @@ def supervisor_routing_node(
             messages, llm_client, user_context=injected_context
         )
         _routing_ms = (time.monotonic() - _t0) * 1000
+        logger.info(
+            "Route: decision=%s confidence=%.3f plan=%s latency=%.0fms",
+            decision,
+            confidence,
+            new_plan,
+            _routing_ms,
+        )
 
         update: dict[str, Any] = {
             "routing_decision": decision,

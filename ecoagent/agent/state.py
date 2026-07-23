@@ -124,6 +124,14 @@ class WorkingMemory(TypedDict, total=False):
     注入路由 prompt。包含 profile（字符串）和 memories（字符串列表）。
     """
 
+    _node_timing: dict[str, float]
+    """各节点执行耗时（ms），用于推理轨迹中的真实耗时展示。
+
+    由各节点在返回的 working_memory 中写入自己对应的字段：
+    - routing_ms / execute_{name}_ms / synthesis_ms
+    _merge_working_memory reducer 会累加各节点的 timing 字典。
+    """
+
     @staticmethod
     def default() -> "WorkingMemory":
         """返回工作记忆的默认初始值。"""
@@ -147,6 +155,7 @@ def _merge_working_memory(
     各 node 只写入自己负责的子区块，merge reducer 确保不会互相覆盖：
     - intent / execution / entities: shallow dict merge
     - reasoning_trail: append items
+    - _node_timing: dict merge（累加各节点耗时）
     """
     merged: WorkingMemory = dict(existing) if existing is not None else {}
     for k, v in update.items():
@@ -156,18 +165,11 @@ def _merge_working_memory(
         elif k in ("intent", "execution", "entities") and isinstance(v, dict):
             merged.setdefault(k, {})
             merged[k].update(v)  # type: ignore[typeddict-item]
+        elif k == "_node_timing" and isinstance(v, dict):
+            merged.setdefault(k, {})
+            merged[k].update(v)  # type: ignore[typeddict-item]
         else:
             merged[k] = v
-    return merged
-
-
-def _merge_memory_tool_results(
-    existing: list[dict] | None,
-    update: list[dict],
-) -> list[dict]:
-    """合并 _memory_tool_results 列表（追加而非覆盖）。"""
-    merged = list(existing) if existing is not None else []
-    merged.extend(update)
     return merged
 
 
@@ -206,12 +208,4 @@ class SupervisorState(TypedDict):
 
     各 node 只写入自己负责的子字段，merge reducer 自动合并。
     默认值由 WorkingMemory.default() 提供，初始化时可由外部覆盖。
-    """
-
-    _memory_tool_results: Annotated[list[dict], _merge_memory_tool_results]
-    """MemoryTool 调用结果记录（按调用顺序追加）。
-
-    LLM 通过工具调用调用记忆工具时，结果记录在此列表。
-    graph 节点也可通过此字段传递工具执行结果。
-    使用 merge reducer 追加而非覆盖。
     """
