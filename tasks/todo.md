@@ -347,19 +347,19 @@ uv run pytest tests/test_working_memory.py -x -v
 > **蒸馏触发策略（一期）：** Redis 发布订阅或定时 poll。第一期在 `save_exchange` 后立即跑一次轻量蒸馏（仅提取当前 turn 的事实），全量蒸馏后台异步跑。
 
 **Acceptance criteria:**
-- [ ] `ecoagent/memory/distiller.py` 新建，实现 `SessionDistiller`：
+- [x] `ecoagent/memory/distiller.py` 新建，实现 `SessionDistiller`：
   - `__init__(llm_client, chroma_collection, session_factory)` — 依赖注入
   - `async distill_one_turn(thread_id, user_msg, assistant_msg) → list[str]` — 对单轮对话
     - 输入：用户消息 + 助手回复
     - LLM 提取：`{ "facts": [...], "preferences": [...], "summary": "...", "questions": [...] }`
     - 每条提取结果写入 ChromaDB（doc=内容, metadata={type, source_msg_id, thread_id, turn, timestamp}）
   - `async distill_session(thread_id) → int` — 重提整个 session（入群后 batch 跑历史）
-- [ ] `ecoagent/memory/bm25_index.py` 新建，实现 `BM25Index`：
+- [x] `ecoagent/memory/bm25_index.py` 新建，实现 `BM25Index`：
   - `add_documents(docs: list[dict])` — 写入 SQLite FTS5
   - `search(query, top_k=5) → list[dict]` — BM25 检索
   - 字段: `doc_id, content, source_msg_id, thread_id, type, timestamp`
-- [ ] `ecoagent/agent/memory_integration.py` — `save_exchange` 末尾触发 `distill_one_turn`（异步 fire-and-forget）
-- [ ] LLM 提取失败不阻塞主流程（降级跳过，log warning）
+- [x] `ecoagent/agent/memory_integration.py` — `save_exchange` 末尾触发 `distill_one_turn`（异步 fire-and-forget）
+- [x] LLM 提取失败不阻塞主流程（降级跳过，log warning）
 
 **Verification:**
 ```bash
