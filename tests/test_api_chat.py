@@ -12,7 +12,7 @@ from ecoagent.api.deps import (
     get_db,
     get_graph,
     get_llm_client,
-    get_memory_plugin,
+    get_memory_tool,
     get_config,
     get_trace_store,
 )
@@ -39,17 +39,13 @@ def mock_deps():
 
     mock_config = SimpleNamespace(llm_api_key="", llm_model="")
 
-    mock_memory = AsyncMock()
-    mock_memory.inject_user_profile = AsyncMock(return_value=None)
-    mock_memory.save_exchange = AsyncMock()
-
     overrides = {
         get_graph: lambda: mock_graph,
         get_llm_client: lambda: mock_llm,
         get_trace_store: lambda: trace_store,
         get_config: lambda: mock_config,
         get_db: lambda: AsyncMock(),
-        get_memory_plugin: lambda: mock_memory,
+        get_memory_tool: lambda: None,
     }
     app.dependency_overrides.update(overrides)
 
@@ -58,7 +54,6 @@ def mock_deps():
         "mock_graph": mock_graph,
         "mock_llm": mock_llm,
         "mock_config": mock_config,
-        "mock_memory": mock_memory,
     }
 
     app.dependency_overrides.clear()
@@ -122,46 +117,13 @@ class TestChatEndpoint:
         assert thread_id in mock_deps["trace_store"]
         assert "result" in mock_deps["trace_store"][thread_id]
 
-    def test_chat_with_memory_injects_profile_and_saves(self, mock_deps):
-        """memory 可用时 → inject_user_profile 被调用 + save_exchange 被调用。"""
-        mock_memory = mock_deps["mock_memory"]
-        mock_memory.inject_user_profile = AsyncMock(return_value="用户信息：测试用户，等级：gold")
-
+    def test_chat_memory_tool_none_does_not_crash(self, mock_deps):
+        """memory_tool 为 None → graph 内部静默跳过，不报错。"""
         with TestClient(app) as client:
-            resp = client.post("/api/chat", json={"message": "你好"})
-        assert resp.status_code == 200
-
-        # inject_user_profile 被调用（user_id=1）
-        mock_memory.inject_user_profile.assert_awaited_once_with(1)
-        # save_exchange 被调用
-        mock_memory.save_exchange.assert_awaited_once()
-        args, _ = mock_memory.save_exchange.await_args
-        assert args[0]  # thread_id
-        assert args[1] == "你好"  # user message
-
-    def test_chat_without_memory_skips_gracefully(self, mock_deps):
-        """memory 为 None → 跳过注入和保存，不报错。"""
-        # 注入 get_memory_plugin 返回 None
-        from ecoagent.api.deps import get_memory_plugin
-
-        mock_deps["app_original_overrides"] = app.dependency_overrides.copy()
-        app.dependency_overrides[get_memory_plugin] = lambda: None
-
-        with TestClient(app) as client:
-            resp = client.post("/api/chat", json={"message": "跳过记忆"})
+            resp = client.post("/api/chat", json={"message": "测试跳过"})
         assert resp.status_code == 200
         body = resp.json()
-        assert "跳过" not in body["response"]  # 正常返回不受影响
-
-        app.dependency_overrides.pop(get_memory_plugin, None)
-        """不同 thread_id 的请求应互不干扰。"""
-        with TestClient(app) as client:
-            r1 = client.post("/api/chat", json={"message": "a", "thread_id": "t1"})
-            r2 = client.post("/api/chat", json={"message": "b", "thread_id": "t2"})
-        assert r1.status_code == 200
-        assert r2.status_code == 200
-        assert r1.json()["thread_id"] == "t1"
-        assert r2.json()["thread_id"] == "t2"
+        assert "测试跳过" not in body["response"]  # 正常返回不受影响
 
 
 class TestChatHistory:

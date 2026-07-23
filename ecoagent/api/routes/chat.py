@@ -15,7 +15,7 @@ from ecoagent.api.deps import (
     get_db,
     get_graph,
     get_llm_client,
-    get_memory_plugin,
+    get_memory_tool,
     get_config,
     get_trace_store,
 )
@@ -43,7 +43,7 @@ async def chat_handler(
     db=Depends(get_db),
     graph=Depends(get_graph),
     llm=Depends(get_llm_client),
-    memory=Depends(get_memory_plugin),
+    memory_tool=Depends(get_memory_tool),
     trace_store=Depends(get_trace_store),
     config=Depends(get_config),
 ) -> ChatResponse:
@@ -70,25 +70,16 @@ async def chat_handler(
         # ── Tool registry ──
         tool_registry = create_tool_registry(db)  # type: ignore[arg-type]
 
-        # ── Memory: inject user profile ──
-        user_profile = None
-        if memory is not None:
-            user_profile = await memory.inject_user_profile(1)
-
-        # ── Init state ──
-        init_messages: list = []
-        if user_profile:
-            init_messages.append(SystemMessage(content=user_profile))
-        init_messages.append(HumanMessage(content=request.message))
-
+        # ── Init state（user profile 由 graph 内部 extract_entities 节点注入）──
         init_state = {
-            "messages": init_messages,
+            "messages": [HumanMessage(content=request.message)],
             "times": 0,
             "routing_decision": None,
             "plan": None,
             "worker_results": {},
             "current_phase": "routing",
             "_final_response": "",
+            "_memory_tool_results": [],
             "working_memory": {
                 "intent": {},
                 "entities": {},
@@ -102,6 +93,7 @@ async def chat_handler(
             "configurable": {
                 "thread_id": thread_id,
                 "_tool_registry": tool_registry,
+                "_memory_tool": memory_tool,
                 "_llm_client": llm,
                 "_db_session": db,
                 "_config": {
@@ -125,11 +117,7 @@ async def chat_handler(
         final_response = result.get("_final_response", "")
         messages = result.get("messages", [])
 
-        # ── Memory: save exchange ──
-        if memory is not None:
-            await memory.save_exchange(thread_id, request.message, final_response)
-
-        # ── Save trace（含 AIMessage 以支持 history 回退路径）──
+        # ── Save trace ──
         trace_messages = list(messages)
         if final_response:
             trace_messages.append(AIMessage(content=final_response))

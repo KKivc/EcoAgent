@@ -117,6 +117,13 @@ class WorkingMemory(TypedDict, total=False):
     reasoning_trail: list[ReasoningStep]
     """推理轨迹：各步骤的按序记录，用于 trace 审计。"""
 
+    injected_context: dict[str, str | list[str]]
+    """注入的上下文：从 MemoryTool 加载的用户画像和检索记忆。
+
+    由 extract_entities 节点填充，供 supervisor_routing 节点
+    注入路由 prompt。包含 profile（字符串）和 memories（字符串列表）。
+    """
+
     @staticmethod
     def default() -> "WorkingMemory":
         """返回工作记忆的默认初始值。"""

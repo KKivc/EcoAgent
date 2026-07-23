@@ -82,14 +82,17 @@ def _parse_routing_response(content: str) -> tuple[str, float, list[str] | None]
 async def route_intent(
     messages: list[LangChainBaseMessage],
     llm_client: LLMClient,
+    user_context: dict | None = None,
 ) -> tuple[str, float, list[str] | None]:
     """分析用户意图，返回 (routing_decision, confidence, plan)。
 
     调用 LLM 进行路由分类。
+    可选注入 user_context（画像 + 记忆）到路由 prompt。
 
     Args:
         messages: 对话历史（LangChain BaseMessage 列表）。
         llm_client: LLM 客户端。
+        user_context: 可选字典，包含 profile（str）和 memories（list[str]）。
 
     Returns:
         (decision, confidence, plan) 元组。
@@ -102,6 +105,19 @@ async def route_intent(
     prompt = ROUTING_SYSTEM_PROMPT.replace("{chat_history}", history_text).replace(
         "{user_input}", user_input
     )
+
+    # 注入用户上下文（画像 + 记忆）
+    if user_context:
+        context_lines = []
+        profile = user_context.get("profile", "")
+        if profile:
+            context_lines.append(f"## 当前用户信息\n{profile}")
+        memories = user_context.get("memories", [])
+        if memories:
+            memory_text = "\n".join(f"- {m}" for m in memories)
+            context_lines.append(f"## 相关记忆\n{memory_text}")
+        if context_lines:
+            prompt += "\n\n" + "\n\n".join(context_lines)
 
     infra_messages = [Message(role="user", content=prompt)]
 
@@ -140,8 +156,12 @@ def supervisor_routing_node(
                 original_query = m.content or ""
                 break
 
+        # ── 读取注入的上下文（画像 + 检索记忆） ──
+        wm = state.get("working_memory") or {}
+        injected_context = wm.get("injected_context") or {}
+
         # ── LLM 路由 ──
-        decision, confidence, new_plan = await route_intent(messages, llm_client)
+        decision, confidence, new_plan = await route_intent(messages, llm_client, user_context=injected_context)
 
         update: dict[str, Any] = {
             "routing_decision": decision,

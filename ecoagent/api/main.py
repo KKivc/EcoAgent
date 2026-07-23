@@ -78,10 +78,72 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
-        app.state.memory_plugin = AgentMemoryPlugin(cfg)
+        app.state.memory_plugin = AgentMemoryPlugin(
+            cfg,
+            llm_client=app.state.llm_client,
+        )
     except Exception:
         logger.warning("Failed to initialize AgentMemoryPlugin", exc_info=True)
         app.state.memory_plugin = None
+
+    # MemoryTool（供 graph 内部使用，逐步取代 AgentMemoryPlugin）
+    try:
+        from ecoagent.infra.memory import LongTermMemory, ShortTermMemory
+        from ecoagent.memory.bm25_index import BM25Index
+        from ecoagent.memory.hybrid_retriever import HybridRetriever
+        from ecoagent.tools.memory import MemoryTool
+
+        # ShortTermMemory
+        stm: ShortTermMemory | None = None
+        try:
+            import redis as redis_sync
+            import redis.asyncio as aioredis
+
+            probe = redis_sync.Redis.from_url(cfg.redis_url)
+            probe.ping()
+            probe.close()
+            redis_client = aioredis.from_url(cfg.redis_url)
+            stm = ShortTermMemory(client=redis_client)
+        except Exception:
+            stm = ShortTermMemory()  # fakeredis 降级
+
+        # LongTermMemory + ChromaDB + BM25 + HybridRetriever
+        ltm = None
+        hybrid_retriever = None
+        try:
+            from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+            import chromadb
+
+            engine = create_async_engine(cfg.database_url)
+            session_factory = async_sessionmaker(engine, expire_on_commit=False)
+            chroma_client = chromadb.PersistentClient(path=cfg.chroma_path)
+            chroma_collection = chroma_client.get_or_create_collection(
+                "ecoagent_facts",
+                metadata={"hnsw:space": "cosine"},
+            )
+            ltm = LongTermMemory(
+                session_factory=session_factory,
+                chroma_collection=chroma_collection,
+            )
+            bm25_index = BM25Index()
+            hybrid_retriever = HybridRetriever(
+                chroma_collection=chroma_collection,
+                bm25_index=bm25_index,
+            )
+            app.state._memory_engine = engine
+            app.state._bm25_index = bm25_index
+        except Exception:
+            logger.warning("LongTermMemory init failed for MemoryTool", exc_info=True)
+
+        app.state.memory_tool = MemoryTool(
+            stm=stm,
+            ltm=ltm,
+            hybrid_retriever=hybrid_retriever,
+        )
+    except Exception:
+        logger.warning("Failed to initialize MemoryTool", exc_info=True)
+        app.state.memory_tool = None
 
     yield
 
@@ -92,6 +154,26 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await memory_plugin.close()
         except Exception:
             logger.warning("Failed to close AgentMemoryPlugin", exc_info=True)
+
+    # MemoryTool 清理
+    memory_tool = getattr(app.state, "memory_tool", None)
+    if memory_tool is not None:
+        try:
+            await memory_tool.stm.close()
+        except Exception:
+            logger.warning("MemoryTool STM close failed", exc_info=True)
+    _mem_engine = getattr(app.state, "_memory_engine", None)
+    if _mem_engine is not None:
+        try:
+            await _mem_engine.dispose()
+        except Exception:
+            pass
+    _bm25 = getattr(app.state, "_bm25_index", None)
+    if _bm25 is not None:
+        try:
+            await _bm25.close()
+        except Exception:
+            pass
     await close_db()
 
 

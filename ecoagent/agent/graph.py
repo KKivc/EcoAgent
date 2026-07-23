@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
@@ -173,6 +174,7 @@ def _make_worker_nodes(
 async def _synthesize(
     state: SupervisorState,
     llm_client: LLMClient | None = None,
+    config: RunnableConfig | None = None,
 ) -> dict[str, Any]:
     """合成节点 — 整合 Worker 结果生成最终回复。"""
     worker_results = state.get("worker_results", {})
@@ -227,6 +229,9 @@ async def _synthesize(
 
     # ── 构建推理轨迹 ──
     trail = _build_reasoning_trail(state, response_text, worker_results, valid, errors)
+
+    # ── 保存对话到 L1（通过 MemoryTool） ──
+    _save_conversation(state, response_text, config)
 
     return {
         "current_phase": "done",
@@ -304,6 +309,42 @@ def _build_reasoning_trail(
     return trail
 
 
+def _save_conversation(
+    state: SupervisorState,
+    response_text: str,
+    config: RunnableConfig | None = None,
+) -> None:
+    """将本轮对话保存到 L1（通过 MemoryTool.save_message）。
+
+    无 MemoryTool 时静默跳过，不阻塞主流程。
+    """
+    cfg_extra = (config or {}).get("configurable", {})
+    memory_tool = cfg_extra.get("_memory_tool")
+    if memory_tool is None:
+        return
+
+    thread_id = cfg_extra.get("thread_id", "")
+    if not thread_id:
+        return
+
+    try:
+        # 从 state.messages 提取最后一条用户消息
+        for m in reversed(state.get("messages", [])):
+            if hasattr(m, "type") and m.type == "human":
+                asyncio.create_task(
+                    memory_tool.save_message(thread_id, "user", m.content or "")
+                )
+                break
+
+        # 保存助手回复
+        if response_text:
+            asyncio.create_task(
+                memory_tool.save_message(thread_id, "assistant", response_text)
+            )
+    except Exception:
+        pass
+
+
 async def _llm_synthesize(
     worker_results: dict,
     state: SupervisorState,
@@ -361,15 +402,57 @@ async def _plan_dispatch(state: SupervisorState) -> dict[str, Any]:
     }
 
 
-async def _extract_entities(state: SupervisorState) -> dict[str, Any]:
-    """实体提取节点（stub）— 空实现，后续切正则/LLM 提取。
+async def _extract_entities(
+    state: SupervisorState,
+    config: RunnableConfig | None = None,
+) -> dict[str, Any]:
+    """实体提取节点 — 从 MemoryTool 加载用户画像和检索记忆，注入上下文。
 
-    当前版本为占位节点，不执行实际提取。
-    后续 Slice 可在此处添加对 user message 的实体识别，
-    将结果写入 working_memory.entities。
+    该节点在 supervisor_routing 之前运行：
+    1. 从 config 获取 MemoryTool 实例
+    2. 调用 get_user_profile 获取用户画像
+    3. 调用 recall 检索与该轮查询相关的长期记忆
+    4. 将结果写入 working_memory.injected_context
     """
-    # stub: 不提取任何实体，返回空字典（merge reducer 不产生影响）
-    return {}
+    cfg_extra = (config or {}).get("configurable", {})
+    memory_tool = cfg_extra.get("_memory_tool")
+    if memory_tool is None:
+        return {}
+
+    # 获取用户画像（user_id=1 为默认用户）
+    profile = None
+    try:
+        profile = await memory_tool.get_user_profile(1)
+    except Exception:
+        pass
+
+    # 获取最后一条用户消息作为查询
+    messages = state.get("messages", [])
+    query = ""
+    for m in reversed(messages):
+        if hasattr(m, "type") and m.type == "human":
+            query = m.content or ""
+            break
+
+    # 检索相关记忆
+    memories: list[str] = []
+    if query:
+        try:
+            hits = await memory_tool.recall(
+                cfg_extra.get("thread_id", ""), query, top_k=3
+            )
+            memories = [h["content"] for h in hits]
+        except Exception:
+            pass
+
+    return {
+        "working_memory": {
+            "injected_context": {
+                "profile": profile or "",
+                "memories": memories,
+            }
+        },
+    }
 
 
 # ── 图构建 ───────────────────────────────────────────
@@ -413,8 +496,11 @@ def build_supervisor_graph(
     # ── 合成节点 ──
     if llm_client:
 
-        async def _synthesize_with_llm(state: SupervisorState) -> dict[str, Any]:
-            return await _synthesize(state, llm_client=llm_client)
+        async def _synthesize_with_llm(
+            state: SupervisorState,
+            config: RunnableConfig | None = None,
+        ) -> dict[str, Any]:
+            return await _synthesize(state, llm_client=llm_client, config=config)
 
         builder.add_node("synthesize", _synthesize_with_llm)
     else:
