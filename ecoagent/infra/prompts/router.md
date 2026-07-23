@@ -27,6 +27,10 @@
 用户：华为P60多少钱
 → {"decision": "product", "confidence": 0.95}
 
+用户：mate60
+→ {"decision": "product", "confidence": 0.85}
+（仅产品名无动词 → 商品意图，置信度稍低）
+
 用户：查一下我的订单
 → {"decision": "order", "confidence": 0.95}
 
@@ -38,6 +42,23 @@
 
 用户：算了不退了，先看看耳机
 → {"decision": "product", "confidence": 0.85}
+
+--- 以下为有上下文的例子 ---
+
+【历史】user: mate60
+【当前】价格
+→ {"decision": "product", "confidence": 0.9}
+（"价格" 在对话历史有产品上下文 → 商品价格查询）
+
+【历史】user: 查一下我的快递
+【当前】到哪了
+→ {"decision": "order", "confidence": 0.9}
+（"到哪了" 在对话历史有订单上下文 → 物流查询）
+
+【历史】user: 退货要几天
+【当前】那运费呢
+→ {"decision": "policy", "confidence": 0.85}
+（"运费" 在退换货上下文 → 政策咨询）
 ```
 
 ## 置信度要求

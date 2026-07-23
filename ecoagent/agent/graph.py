@@ -1,6 +1,7 @@
 """Supervisor 图构建 — build_supervisor_graph"""
 
 import asyncio
+import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -11,6 +12,11 @@ from ecoagent.agent.state import SupervisorState
 from ecoagent.agent.supervisor import supervisor_routing_node
 from ecoagent.infra.llm import LLMClient, Message
 from ecoagent.infra.prompts import GENERAL_PROMPT
+
+logger = logging.getLogger(__name__)
+
+# 后台任务引用集 — 防止 fire-and-forget 的 asyncio.Task 被 GC 回收
+_background_tasks: set[asyncio.Task] = set()
 
 
 # ── 条件路由工厂 ───────────────────────────────────
@@ -228,8 +234,11 @@ async def _synthesize(
     # ── 构建推理轨迹 ──
     trail = _build_reasoning_trail(state, response_text, worker_results, valid, errors)
 
-    # ── 保存对话到 L1（通过 MemoryTool） ──
-    _save_conversation(state, response_text, config)
+    # ── 保存对话到 L1（通过 MemoryTool，await 等待） ──
+    await _save_conversation(state, response_text, config)
+
+    # ── 触发蒸馏：将对话异步蒸馏到 L3（fire-and-forget，不阻塞响应） ──
+    _trigger_distillation(state, response_text, config)
 
     return {
         "current_phase": "done",
@@ -256,15 +265,18 @@ def _build_reasoning_trail(
 
     # Step 1: 路由
     original_query = intent.get("original_query", "")
-    if intent.get("label"):
-        trail.append({
-            "type": "routing",
-            "description": f"意图路由：{intent['label']}",
-            "input_summary": original_query or "(无查询)",
-            "output_summary": f"路由决策：{intent['label']}（置信度 {intent.get('confidence', 'N/A')}）",
-            "latency_ms": 0.0,
-            "timestamp": now,
-        })
+    decision_label = intent.get("label") or state.get("routing_decision", "")
+    if decision_label:
+        trail.append(
+            {
+                "type": "routing",
+                "description": f"意图路由：{decision_label}",
+                "input_summary": original_query or "(无查询)",
+                "output_summary": f"路由决策：{decision_label}（置信度 {intent.get('confidence', 'N/A')}）",
+                "latency_ms": 0.0,
+                "timestamp": now,
+            }
+        )
 
     # Step 2: Worker 执行（从 worker_results 而非 execution 状态）
     for name, info in worker_results.items():
@@ -273,48 +285,57 @@ def _build_reasoning_trail(
         err = info.get("error")
         resp = info.get("response", "")
         trace = info.get("trace_steps", [])
-        trail.append({
-            "type": "execution",
-            "description": f"Worker 执行：{name}" + ("（失败）" if err else ""),
-            "input_summary": execution.get("worker_input", original_query) or "(无输入)",
-            "output_summary": err or (resp[:200] + "…" if len(resp) > 200 else resp),
-            "latency_ms": 0.0,
-            "timestamp": now,
-        })
+        trail.append(
+            {
+                "type": "execution",
+                "description": f"Worker 执行：{name}" + ("（失败）" if err else ""),
+                "input_summary": execution.get("worker_input", original_query) or "(无输入)",
+                "output_summary": err or (resp[:200] + "…" if len(resp) > 200 else resp),
+                "latency_ms": 0.0,
+                "timestamp": now,
+            }
+        )
         # Step 2b: Worker 内部工具调用（如果 trace_steps 有记录）
         for step in trace:
             if isinstance(step, dict) and step.get("type") == "tool_execution":
-                trail.append({
-                    "type": "tool_call",
-                    "description": f"工具调用：{step.get('tool', 'unknown')}",
-                    "input_summary": str(step.get("arguments", {}))[:200],
-                    "output_summary": "(参见执行结果)",
-                    "latency_ms": 0.0,
-                    "timestamp": now,
-                })
+                trail.append(
+                    {
+                        "type": "tool_call",
+                        "description": f"工具调用：{step.get('tool', 'unknown')}",
+                        "input_summary": str(step.get("arguments", {}))[:200],
+                        "output_summary": "(参见执行结果)",
+                        "latency_ms": 0.0,
+                        "timestamp": now,
+                    }
+                )
 
     # Step 3: 合成
-    trail.append({
-        "type": "synthesis",
-        "description": "回复合成",
-        "input_summary": f"从 {len(valid_workers)} 个 Worker 结果合成回复"
-        + (f"，{len(failed_workers)} 个失败" if failed_workers else ""),
-        "output_summary": response_text[:200] + "…" if len(response_text) > 200 else response_text,
-        "latency_ms": 0.0,
-        "timestamp": now,
-    })
+    trail.append(
+        {
+            "type": "synthesis",
+            "description": "回复合成",
+            "input_summary": f"从 {len(valid_workers)} 个 Worker 结果合成回复"
+            + (f"，{len(failed_workers)} 个失败" if failed_workers else ""),
+            "output_summary": response_text[:200] + "…"
+            if len(response_text) > 200
+            else response_text,
+            "latency_ms": 0.0,
+            "timestamp": now,
+        }
+    )
 
     return trail
 
 
-def _save_conversation(
+async def _save_conversation(
     state: SupervisorState,
     response_text: str,
     config: Optional[RunnableConfig] = None,
 ) -> None:
-    """将本轮对话保存到 L1（通过 MemoryTool.save_message）。
+    """将本轮对话保存到 L1（通过 MemoryTool.save_message）并等待完成。
 
-    无 MemoryTool 时静默跳过，不阻塞主流程。
+    L1 写入（Redis）是快速操作，直接 await 不阻塞主流程。
+    无 MemoryTool 或 thread_id 时静默跳过。
     """
     cfg_extra = (config or {}).get("configurable", {})
     memory_tool = cfg_extra.get("_memory_tool")
@@ -327,20 +348,62 @@ def _save_conversation(
 
     try:
         # 从 state.messages 提取最后一条用户消息
+        user_content = ""
         for m in reversed(state.get("messages", [])):
             if hasattr(m, "type") and m.type == "human":
-                asyncio.create_task(
-                    memory_tool.save_message(thread_id, "user", m.content or "")
-                )
+                user_content = m.content or ""
                 break
 
-        # 保存助手回复
+        if user_content:
+            await memory_tool.save_message(thread_id, "user", user_content)
         if response_text:
-            asyncio.create_task(
-                memory_tool.save_message(thread_id, "assistant", response_text)
-            )
+            await memory_tool.save_message(thread_id, "assistant", response_text)
     except Exception:
-        pass
+        logger.warning("save_conversation: failed to save messages", exc_info=True)
+
+
+def _trigger_distillation(
+    state: SupervisorState,
+    response_text: str,
+    config: Optional[RunnableConfig] = None,
+) -> None:
+    """触发后台蒸馏：将本轮对话异步蒸馏到 L3（ChromaDB + BM25）。
+
+    蒸馏调用 LLM，是慢操作，使用 fire-and-forget 模式不阻塞响应。
+    Task 引用保存在 _background_tasks 中防止 GC 回收。
+    """
+    cfg_extra = (config or {}).get("configurable", {})
+    distiller = cfg_extra.get("_distiller")
+    if distiller is None:
+        return
+
+    thread_id = cfg_extra.get("thread_id", "")
+    if not thread_id:
+        return
+
+    # 读取用户 ID（用于 ChromaDB user_id 过滤和画像合并）
+    user_id = cfg_extra.get("_user_id", 1)
+
+    # 提取最后一条用户消息
+    user_content = ""
+    for m in reversed(state.get("messages", [])):
+        if hasattr(m, "type") and m.type == "human":
+            user_content = m.content or ""
+            break
+
+    if not user_content or not response_text:
+        return
+
+    task = asyncio.create_task(
+        distiller.distill_one_turn(
+            thread_id=thread_id,
+            user_msg=user_content,
+            assistant_msg=response_text,
+            user_id=user_id,
+        )
+    )
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
 
 
 async def _llm_synthesize(
@@ -417,10 +480,13 @@ async def _extract_entities(
     if memory_tool is None:
         return {}
 
-    # 获取用户画像（user_id=1 为默认用户）
+    # 从 config 读取用户 ID（默认 1，由 chat_handler 传入）
+    user_id = cfg_extra.get("_user_id", 1)
+
+    # 获取用户画像
     profile = None
     try:
-        profile = await memory_tool.get_user_profile(1)
+        profile = await memory_tool.get_user_profile(user_id)
     except Exception:
         pass
 
@@ -432,12 +498,12 @@ async def _extract_entities(
             query = m.content or ""
             break
 
-    # 检索相关记忆
+    # 检索相关记忆（传入 user_id 确保多用户隔离）
     memories: list[str] = []
     if query:
         try:
             hits = await memory_tool.recall(
-                cfg_extra.get("thread_id", ""), query, top_k=3
+                cfg_extra.get("thread_id", ""), query, top_k=3, user_id=user_id,
             )
             memories = [h["content"] for h in hits]
         except Exception:
