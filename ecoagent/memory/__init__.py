@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from ecoagent.memory.bm25_index import BM25Index
 from ecoagent.memory.distiller import SessionDistiller
+from ecoagent.memory.hybrid_retriever import HybridRetriever, MemoryHit
 
 __all__ = [
     "BM25Index",
+    "HybridRetriever",
+    "MemoryHit",
     "SessionDistiller",
 ]
