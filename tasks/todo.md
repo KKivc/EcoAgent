@@ -298,7 +298,7 @@ uv run pytest tests/test_memory_integration.py -x -v
 **Description:** 在 `SupervisorState` 中新增 `working_memory` 子结构，包含 intent、entities、execution、reasoning_trail 四个区块。Agent 执行过程中由各 node 写入、读取。
 
 **Acceptance criteria:**
-- [ ] `ecoagent/agent/state.py` — `SupervisorState` 新增字段：
+- [x] `ecoagent/agent/state.py` — `SupervisorState` 新增字段：
   ```python
   class WorkingMemory(TypedDict, total=False):
       intent: IntentState
@@ -311,13 +311,13 @@ uv run pytest tests/test_memory_integration.py -x -v
   - `ExecutionState`: `phase, current_worker, worker_input, errors, progress`
   - `ReasoningStep`: `type, description, input_summary, output_summary, latency_ms, timestamp`
   - State 默认值: `working_memory: {"intent": {}, "entities": {}, "execution": {"phase": "routing", "errors": []}, "reasoning_trail": []}`
-- [ ] `ecoagent/agent/graph.py` — routing node 写入 `working_memory.intent`（label + 原 query + 置信度）
-- [ ] `ecoagent/agent/graph.py` — _execute node 写入 `working_memory.execution.phase + .current_worker`
-- [ ] `ecoagent/agent/graph.py` — synthesize node 写入 `working_memory.reasoning_trail`（各步摘要）
-- [ ] `ecoagent/agent/graph.py` — 新增 `extract_entities` node（可选简单正则/LLM 提取，首次用基类空实现）
-- [ ] 新的 `working_memory` 字段完全可空兼容——现有 graph 执行不依赖它
-- [ ] 现有 `test_agents_*.py` 全部通过（新增字段不改变现有行为）
-- [ ] `ecoagent/api/routes/trace.py` — 新增从 `reasoning_trail` 生成 trace 的路径（回退到现有 trace_store）
+- [x] `ecoagent/agent/graph.py` — routing node 写入 `working_memory.intent`（label + 原 query + 置信度）
+- [x] `ecoagent/agent/graph.py` — _execute node 写入 `working_memory.execution.phase + .current_worker`
+- [x] `ecoagent/agent/graph.py` — synthesize node 写入 `working_memory.reasoning_trail`（各步摘要）
+- [x] `ecoagent/agent/graph.py` — 新增 `extract_entities` node（可选简单正则/LLM 提取，首次用基类空实现）
+- [x] 新的 `working_memory` 字段完全可空兼容——现有 graph 执行不依赖它
+- [x] 现有 `test_agents_*.py` 全部通过（新增字段不改变现有行为）
+- [x] `ecoagent/api/routes/trace.py` — 新增从 `reasoning_trail` 生成 trace 的路径（回退到现有 trace_store）
 
 **边界条件：**
 - 空 intent → execution.phase = "routing" 默认值
