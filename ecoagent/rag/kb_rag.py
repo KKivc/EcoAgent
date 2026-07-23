@@ -54,32 +54,6 @@ class KBRAG:
 
     # ── Public API ────────────────────────────────────────────
 
-    @staticmethod
-    def _run_async(coro):
-        """Safely run an async coroutine from a sync context.
-
-        Handles two cases:
-        - No event loop running → use ``asyncio.run()`` (standard).
-        - Event loop already running → submit to a separate thread
-          to avoid ``RuntimeError: asyncio.run() cannot be called
-          from a running event loop``.
-
-        This makes ``ingest_document()`` safe to call from both sync
-        code (batch scripts, CLI) and async code (API endpoints).
-        """
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            # No running loop — standard path
-            return asyncio.run(coro)
-
-        # Running loop exists — run in a new thread's loop
-        import concurrent.futures
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(asyncio.run, coro)
-            return future.result()
-
     @classmethod
     def from_config(cls) -> KBRAG:
         """从环境配置创建 KBRAG 实例（自动创建/跳过可选组件）。"""
@@ -96,7 +70,7 @@ class KBRAG:
             retriever=Retriever.from_config(),
         )
 
-    def ingest_document(self, file_path: str) -> dict:
+    async def ingest_document(self, file_path: str) -> dict:
         """解析并入库一个文档。
 
         Args:
@@ -114,26 +88,25 @@ class KBRAG:
 
         source = os.path.basename(file_path)
 
-        # Step 1: Parse
+        # Step 1: Parse (sync I/O)
         try:
-            parse_result = self.converter.parse(file_path)
+            parse_result = await asyncio.to_thread(self.converter.parse, file_path)
         except Exception:
             logger.warning("Document parsing failed for %s", file_path, exc_info=True)
             return {"filename": source, "chunk_count": 0, "entity_count": 0, "relation_count": 0}
 
-        # Step 2: Chunk
+        # Step 2: Chunk (sync)
         try:
-            chunks = self.chunker.chunk(parse_result, source)
+            chunks = await asyncio.to_thread(self.chunker.chunk, parse_result, source)
         except Exception:
             logger.warning("Chunking failed for %s", file_path, exc_info=True)
             return {"filename": source, "chunk_count": 0, "entity_count": 0, "relation_count": 0}
 
-        # Step 3: Embed + Store
+        # Step 3: Embed + Store (sync ChromaDB I/O)
         try:
-            count = self.vector_store.add_documents(chunks)
+            count = await asyncio.to_thread(self.vector_store.add_documents, chunks)
         except Exception:
             logger.warning("Vector store insertion failed for %s", file_path, exc_info=True)
-            # Return partial result: parsed + chunked, but not stored
             return {
                 "filename": source,
                 "chunk_count": len(chunks),
@@ -141,7 +114,7 @@ class KBRAG:
                 "relation_count": 0,
             }
 
-        # Step 4: Entity extraction + graph store
+        # Step 4: Entity extraction (async LLM call) + graph store
         entity_count = 0
         relation_count = 0
 
@@ -149,21 +122,22 @@ class KBRAG:
             try:
                 import inspect
 
-                maybe_coro = self.extractor.extract(chunks)
-                if inspect.iscoroutine(maybe_coro):
-                    entities, relations = self._run_async(maybe_coro)
+                result = self.extractor.extract(chunks)
+                if inspect.iscoroutine(result):
+                    entities, relations = await result
                 else:
-                    entities, relations = maybe_coro
+                    entities, relations = result
             except Exception:
                 logger.warning("Entity extraction failed during ingest", exc_info=True)
                 entities, relations = [], []
 
-            # Write entities/relations to graph store
+            # Write entities/relations to graph store (sync I/O)
             if self.graph_store is not None:
                 ghost = self.graph_store
                 for ent in entities:
                     try:
-                        ghost.upsert_entity(
+                        await asyncio.to_thread(
+                            ghost.upsert_entity,
                             entity_type=ent["type"],
                             name=ent["name"],
                             properties=ent.get("properties"),
@@ -173,7 +147,8 @@ class KBRAG:
 
                 for rel in relations:
                     try:
-                        ghost.upsert_relation(
+                        await asyncio.to_thread(
+                            ghost.upsert_relation,
                             subject_type=rel["subject_type"],
                             subject_name=rel["subject_name"],
                             relation_type=rel["type"],
@@ -191,9 +166,9 @@ class KBRAG:
             entity_count = len(entities)
             relation_count = len(relations)
 
-        # Step 5: Invalidate retriever BM25 cache
+        # Step 5: Invalidate retriever BM25 cache (sync)
         if self.retriever is not None:
-            self.retriever.invalidate_cache()
+            await asyncio.to_thread(self.retriever.invalidate_cache)
 
         logger.info(
             "Ingested %s: %d chunks (%d stored), %d entities, %d relations",

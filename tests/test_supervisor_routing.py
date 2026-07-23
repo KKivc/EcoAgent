@@ -20,7 +20,7 @@ class TestRouteIntent:
         llm = MockLLMClient()
         llm.set_chat_response(LLMResponse(content='{"decision": "product"}'))
 
-        decision, plan = await route_intent(
+        decision, confidence, plan = await route_intent(
             messages=[HumanMessage(content="搜索手机")],
             llm_client=llm,
         )
@@ -34,7 +34,7 @@ class TestRouteIntent:
         llm = MockLLMClient()
         llm.set_chat_response(LLMResponse(content='{"decision": "product"}'))
 
-        decision, plan = await route_intent(
+        decision, _confidence, plan = await route_intent(
             messages=[HumanMessage(content="有没有华为手机")],
             llm_client=llm,
         )
@@ -46,7 +46,7 @@ class TestRouteIntent:
         llm = MockLLMClient()
         llm.set_chat_response(LLMResponse(content='{"decision": "order"}'))
 
-        decision, plan = await route_intent(
+        decision, _confidence, plan = await route_intent(
             messages=[HumanMessage(content="我要退货")],
             llm_client=llm,
         )
@@ -58,7 +58,7 @@ class TestRouteIntent:
         llm = MockLLMClient()
         llm.set_chat_response(LLMResponse(content='{"decision": "policy"}'))
 
-        decision, plan = await route_intent(
+        decision, _confidence, plan = await route_intent(
             messages=[HumanMessage(content="退换货政策是什么")],
             llm_client=llm,
         )
@@ -70,7 +70,7 @@ class TestRouteIntent:
         llm = MockLLMClient()
         llm.set_chat_response(LLMResponse(content='{"decision": "general"}'))
 
-        decision, plan = await route_intent(
+        decision, _confidence, plan = await route_intent(
             messages=[HumanMessage(content="你好呀")],
             llm_client=llm,
         )
@@ -84,7 +84,7 @@ class TestRouteIntent:
             LLMResponse(content='{"decision": "mixed", "plan": ["order", "product"]}')
         )
 
-        decision, plan = await route_intent(
+        decision, _confidence, plan = await route_intent(
             messages=[HumanMessage(content="我要退货顺便看看手机")],
             llm_client=llm,
         )
@@ -97,7 +97,7 @@ class TestRouteIntent:
         llm = MockLLMClient()
         llm.set_chat_response(LLMResponse(content="我不太理解"))
 
-        decision, plan = await route_intent(
+        decision, _confidence, plan = await route_intent(
             messages=[HumanMessage(content="blah blah")],
             llm_client=llm,
         )
@@ -110,7 +110,7 @@ class TestRouteIntent:
         llm = MockLLMClient()
         llm.set_chat_response(LLMResponse(content=""))
 
-        decision, plan = await route_intent(
+        decision, _confidence, plan = await route_intent(
             messages=[HumanMessage(content="测试")],
             llm_client=llm,
         )

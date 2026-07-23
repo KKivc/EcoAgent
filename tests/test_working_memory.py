@@ -333,7 +333,7 @@ class TestWorkingMemoryGraphNodes:
                 return WorkerResult(response=f"result: {user_input}")
 
         llm = MockLLMClient()
-        llm.set_chat_response(LLMResponse(content='{"decision": "product"}'))
+        llm.set_chat_response(LLMResponse(content='{"decision": "product", "confidence": 0.95}'))
 
         graph = build_supervisor_graph(
             llm_client=llm,
@@ -384,7 +384,7 @@ class TestWorkingMemoryGraphNodes:
                 return WorkerResult(response=f"found: {user_input}")
 
         llm = MockLLMClient()
-        llm.set_chat_response(LLMResponse(content='{"decision": "product"}'))
+        llm.set_chat_response(LLMResponse(content='{"decision": "product", "confidence": 0.95}'))
 
         graph = build_supervisor_graph(
             llm_client=llm,
@@ -438,7 +438,7 @@ class TestWorkingMemoryGraphNodes:
                 return WorkerResult(error="Service timeout")
 
         llm = MockLLMClient()
-        llm.set_chat_response(LLMResponse(content='{"decision": "product"}'))
+        llm.set_chat_response(LLMResponse(content='{"decision": "product", "confidence": 0.95}'))
 
         graph = build_supervisor_graph(
             llm_client=llm,
@@ -495,7 +495,7 @@ class TestReasoningTrail:
                 return WorkerResult(response=f"found: {user_input}")
 
         llm = MockLLMClient()
-        llm.set_chat_response(LLMResponse(content='{"decision": "product"}'))
+        llm.set_chat_response(LLMResponse(content='{"decision": "product", "confidence": 0.95}'))
 
         graph = build_supervisor_graph(
             llm_client=llm,
@@ -544,7 +544,7 @@ class TestReasoningTrail:
                 return WorkerResult(response=f"found: {user_input}")
 
         llm = MockLLMClient()
-        llm.set_chat_response(LLMResponse(content='{"decision": "product"}'))
+        llm.set_chat_response(LLMResponse(content='{"decision": "product", "confidence": 0.95}'))
 
         graph = build_supervisor_graph(
             llm_client=llm,
@@ -595,7 +595,7 @@ class TestReasoningTrail:
                 return WorkerResult(response="商品信息")
 
         llm = MockLLMClient()
-        llm.set_chat_response(LLMResponse(content='{"decision": "product"}'))
+        llm.set_chat_response(LLMResponse(content='{"decision": "product", "confidence": 0.95}'))
 
         graph = build_supervisor_graph(
             llm_client=llm,
@@ -646,7 +646,7 @@ class TestReasoningTrail:
                 return WorkerResult(response=f"data for {user_input}")
 
         llm = MockLLMClient()
-        llm.set_chat_response(LLMResponse(content='{"decision": "product"}'))
+        llm.set_chat_response(LLMResponse(content='{"decision": "product", "confidence": 0.95}'))
 
         graph = build_supervisor_graph(
             llm_client=llm,

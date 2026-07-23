@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import os
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,12 +20,12 @@ from ecoagent.api.main import app
 def _mock_kbrag(chunk_count: int = 3) -> MagicMock:
     """创建一个 mock KBRAG，ingest_document 返回固定 chunk_count。"""
     kb = MagicMock()
-    kb.ingest_document.return_value = {
+    kb.ingest_document = AsyncMock(return_value={
         "filename": "test.md",
         "chunk_count": chunk_count,
         "entity_count": 0,
         "relation_count": 0,
-    }
+    })
     return kb
 
 

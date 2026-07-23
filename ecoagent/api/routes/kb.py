@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import time
@@ -77,7 +76,7 @@ async def upload_document(
         f.write(raw)
 
     # ── 入库 ──
-    result = await asyncio.to_thread(kbrag.ingest_document, file_path)
+    result = await kbrag.ingest_document(file_path)
 
     return UploadResponse(
         filename=result.get("filename", filename),

@@ -21,6 +21,7 @@ def _make_decide_next(worker_names: set[str]):
     """创建 supervisor_routing 后的条件路由函数。
 
     当 graph 无 Worker 节点时，所有业务意图直接走 synthesize。
+    当 confidence 低于阈值（0.6）时，业务意图降级为 synthesize 而非派发 Worker。
     """
 
     def _decide_next(state: SupervisorState) -> str:
@@ -28,10 +29,19 @@ def _make_decide_next(worker_names: set[str]):
         plan = state.get("plan") or []
         phase = state.get("current_phase", "routing")
 
+        # 读取置信度
+        wm = state.get("working_memory") or {}
+        intent = wm.get("intent") or {}
+        confidence = intent.get("confidence", 0.5)
+
         if phase == "synthesizing":
             return "synthesize"
 
         if decision == "general":
+            return "synthesize"
+
+        # 低置信度：不派发 Worker，走 synthesize 让 LLM 自然回复
+        if decision in ("product", "order", "policy", "mixed") and confidence < 0.6:
             return "synthesize"
 
         if decision in worker_names:

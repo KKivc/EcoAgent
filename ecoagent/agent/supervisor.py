@@ -36,50 +36,54 @@ def _extract_last_user_input(messages: list[LangChainBaseMessage]) -> str:
 # ── 路由逻辑 ─────────────────────────────────────────
 
 
-def _parse_routing_response(content: str) -> tuple[str, list[str] | None]:
+def _parse_routing_response(content: str) -> tuple[str, float, list[str] | None]:
     """解析 LLM 返回的路由决策 JSON。
 
     Returns:
-        (decision, plan) — decision 为 product/order/policy/mixed/general，
-        plan 仅在 mixed 时有值。
+        (decision, confidence, plan) — decision 为 product/order/policy/mixed/general，
+        confidence 为 0.0 ~ 1.0，plan 仅在 mixed 时有值。
     """
     if not content or not content.strip():
-        return "general", None
+        return "general", 0.0, None
 
     # 尝试从 JSON 代码块中提取
     # 使用 DOTALL 使 . 能匹配换行，贪婪匹配取第一个 { 到最后一个 }
     json_match = re.search(r"\{.*?\}", content.strip(), re.DOTALL)
     if not json_match:
-        # 尝试纯文本回退（简化版关键字匹配）
+        # 尝试纯文本回退（简化版关键字匹配）— 置信度低
         text = content.strip().lower()
         for keyword in ("product", "order", "policy", "mixed", "general"):
             if keyword in text:
-                return keyword, None
-        return "general", None
+                return keyword, 0.4, None
+        return "general", 0.0, None
 
     try:
         data = json.loads(json_match.group())
     except json.JSONDecodeError:
-        return "general", None
+        return "general", 0.0, None
 
     decision = data.get("decision", "general")
+    confidence = data.get("confidence", 0.5)
     plan = data.get("plan")
 
     # 校验 decision 值
     if decision not in ("product", "order", "policy", "mixed", "general"):
-        return "general", None
+        return "general", 0.0, None
 
     if decision != "mixed":
         plan = None
 
-    return decision, plan
+    # 钳制 confidence 到 [0.0, 1.0]
+    confidence = max(0.0, min(1.0, confidence))
+
+    return decision, confidence, plan
 
 
 async def route_intent(
     messages: list[LangChainBaseMessage],
     llm_client: LLMClient,
-) -> tuple[str, list[str] | None]:
-    """分析用户意图，返回 (routing_decision, plan)。
+) -> tuple[str, float, list[str] | None]:
+    """分析用户意图，返回 (routing_decision, confidence, plan)。
 
     调用 LLM 进行路由分类。
 
@@ -88,7 +92,7 @@ async def route_intent(
         llm_client: LLM 客户端。
 
     Returns:
-        (decision, plan) 元组。
+        (decision, confidence, plan) 元组。
     """
     # 分离最后一条用户消息和历史
     chat_history = list(messages)
@@ -104,7 +108,7 @@ async def route_intent(
     try:
         response = await llm_client.chat(messages=infra_messages)
     except Exception:
-        return "general", None
+        return "general", 0.0, None
 
     return _parse_routing_response(response.content)
 
@@ -128,7 +132,6 @@ def supervisor_routing_node(
 
     async def _node(state: SupervisorState) -> dict[str, Any]:
         messages = state.get("messages", [])
-        plan = state.get("plan") or []
 
         # ── 获取最后一条用户消息（用于 intent tracking） ──
         original_query = ""
@@ -137,23 +140,8 @@ def supervisor_routing_node(
                 original_query = m.content or ""
                 break
 
-        # ── 场景 A：plan 队列非空（mixed 意图的后续路由） ──
-        if plan:
-            return {
-                "current_phase": "executing",
-                "times": state.get("times", 0),
-                "working_memory": {
-                    "intent": {
-                        "label": plan[0] if plan else "general",
-                        "original_query": original_query,
-                        "confidence": 1.0,
-                        "resolved_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                },
-            }
-
         # ── LLM 路由 ──
-        decision, new_plan = await route_intent(messages, llm_client)
+        decision, confidence, new_plan = await route_intent(messages, llm_client)
 
         update: dict[str, Any] = {
             "routing_decision": decision,
@@ -163,7 +151,7 @@ def supervisor_routing_node(
                 "intent": {
                     "label": decision,
                     "original_query": original_query,
-                    "confidence": 1.0,
+                    "confidence": confidence,
                     "resolved_at": datetime.now(timezone.utc).isoformat(),
                 }
             },

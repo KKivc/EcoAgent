@@ -28,6 +28,14 @@ from ecoagent.rag.vector_store import VectorStore
 
 # ── 辅助：Fake EmbeddingService ─────────────────────────
 
+import asyncio
+
+
+def _ingest(kb: KBRAG, path: str) -> dict:
+    """Helper: run async ingest_document synchronously for tests."""
+    return asyncio.run(kb.ingest_document(path))
+
+
 
 class _FakeEmbeddingService:
     """Deterministic fake embedding for testing (4-dim vectors)."""
@@ -114,7 +122,7 @@ class TestIngestDocument:
             chunker=Chunker(),
             vector_store=store,
         )
-        result = kb.ingest_document("tests/fixtures/sample.md")
+        result = _ingest(kb, "tests/fixtures/sample.md")
 
         assert isinstance(result, dict)
         assert "filename" in result
@@ -132,7 +140,7 @@ class TestIngestDocument:
             chunker=Chunker(),
             vector_store=store,
         )
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
 
         docs = store.list_documents()
         assert "sample.md" in docs
@@ -146,7 +154,7 @@ class TestIngestDocument:
             chunker=Chunker(),
             vector_store=store,
         )
-        result = kb.ingest_document("tests/fixtures/sample.md")
+        result = _ingest(kb, "tests/fixtures/sample.md")
 
         col = client.get_collection(VectorStore.COLLECTION_NAME)
         assert col.count() == result["chunk_count"]
@@ -160,7 +168,7 @@ class TestIngestDocument:
             vector_store=store,
         )
         with pytest.raises(FileNotFoundError):
-            kb.ingest_document("tests/fixtures/nonexistent.md")
+            _ingest(kb, "tests/fixtures/nonexistent.md")
 
 
 # ── Slice 2: retrieve ───────────────────────────────────
@@ -179,7 +187,7 @@ class TestRetrieve:
             chunker=Chunker(),
             vector_store=store,
         )
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
         return kb
 
     def test_retrieve_returns_string(self, kb_with_data: KBRAG):
@@ -216,7 +224,7 @@ class TestRetrieve:
             chunker=Chunker(),
             vector_store=store,
         )
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
 
         result_1 = kb.retrieve("会员权益", top_k=1)
         result_5 = kb.retrieve("会员权益", top_k=5)
@@ -254,7 +262,7 @@ class TestGracefulDegradation:
             vector_store=store,
         )
 
-        result = kb.ingest_document("tests/fixtures/sample.md")
+        result = _ingest(kb, "tests/fixtures/sample.md")
 
         assert isinstance(result, dict)
         assert result["filename"] == "sample.md"
@@ -269,7 +277,7 @@ class TestGracefulDegradation:
             chunker=Chunker(),
             vector_store=store,
         )
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
 
         # Collection should not exist (never created)
         with pytest.raises(chromadb.errors.NotFoundError):
@@ -306,7 +314,7 @@ class TestGracefulDegradation:
                 chunker=Chunker(),
                 vector_store=store,
             )
-            result = kb.ingest_document(empty_path)
+            result = _ingest(kb, empty_path)
 
             assert isinstance(result, dict)
             assert result["filename"].endswith(".md")
@@ -323,7 +331,7 @@ class TestGracefulDegradation:
             chunker=Chunker(),
             vector_store=store,
         )
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
 
         # Should contain a warning about skipped embedding
         assert any("skipped" in rec.message or "disabled" in rec.message for rec in caplog.records)
@@ -442,7 +450,7 @@ class TestIngestWithGraph:
     def test_ingest_calls_extractor(self, kb_with_graph):
         """ingest_document 调用 extractor.extract"""
         kb, gs, rt, ex = kb_with_graph
-        result = kb.ingest_document("tests/fixtures/sample.md")
+        result = _ingest(kb, "tests/fixtures/sample.md")
         ex.extract.assert_called_once()
         assert result["entity_count"] == 2
         assert result["relation_count"] == 1
@@ -450,14 +458,14 @@ class TestIngestWithGraph:
     def test_ingest_calls_graph_store_upserts(self, kb_with_graph):
         """extract 结果写入 graph_store"""
         kb, gs, rt, ex = kb_with_graph
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
         assert gs.upsert_entity.call_count == 2
         assert gs.upsert_relation.call_count == 1
 
     def test_ingest_does_not_feed_chunks_to_retriever(self, kb_with_graph):
         """ingest_document 不再 feed chunks，仅失效 BM25 缓存"""
         kb, gs, rt, ex = kb_with_graph
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
         rt.add_chunks.assert_not_called()
         # BM25 缓存通过 public API 失效
         rt.invalidate_cache.assert_called_once()
@@ -465,7 +473,7 @@ class TestIngestWithGraph:
     def test_ingest_return_includes_entity_relation_counts(self, kb_with_graph):
         """返回 dict 包含 entity_count 和 relation_count"""
         kb, gs, rt, ex = kb_with_graph
-        result = kb.ingest_document("tests/fixtures/sample.md")
+        result = _ingest(kb, "tests/fixtures/sample.md")
         assert "entity_count" in result
         assert "relation_count" in result
         assert result["entity_count"] == 2
@@ -482,7 +490,7 @@ class TestIngestWithGraph:
             chunker=Chunker(),
             vector_store=store,
         )
-        result = kb.ingest_document("tests/fixtures/sample.md")
+        result = _ingest(kb, "tests/fixtures/sample.md")
         assert result["entity_count"] == 0
         assert result["relation_count"] == 0
         assert result["chunk_count"] > 0
@@ -502,7 +510,7 @@ class TestIngestWithGraph:
             graph_store=graph_store,
             extractor=ex,
         )
-        result = kb.ingest_document("tests/fixtures/sample.md")
+        result = _ingest(kb, "tests/fixtures/sample.md")
         assert "entity_count" in result
         assert result["chunk_count"] > 0
 
@@ -547,7 +555,7 @@ class TestRetrieveWithHybrid:
             vector_store=store,
             retriever=retriever,
         )
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
         result = kb.retrieve("会员权益", mode="vector")
         retriever.hybrid.assert_not_called()
         assert isinstance(result, str)
@@ -562,7 +570,7 @@ class TestRetrieveWithHybrid:
             chunker=Chunker(),
             vector_store=store,
         )
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
         result = kb.retrieve("会员权益", mode="vector")
         assert isinstance(result, str)
         assert "检索到" in result
@@ -587,7 +595,7 @@ class TestRetrieveWithHybrid:
             chunker=Chunker(),
             vector_store=store,
         )
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
         result = kb.retrieve("会员权益")
         assert isinstance(result, str)
         assert "检索到" in result
@@ -601,7 +609,7 @@ class TestRetrieveWithHybrid:
             chunker=Chunker(),
             vector_store=store,
         )
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
 
         graph_store = MagicMock()
         graph_store._enabled = True
@@ -638,7 +646,7 @@ class TestRetrieveWithHybrid:
             chunker=Chunker(),
             vector_store=store,
         )
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
         result = kb.retrieve("会员权益")
         assert isinstance(result, str)
         # Should NOT contain entity section
@@ -675,7 +683,7 @@ class TestRetrieveRaw:
             chunker=Chunker(),
             vector_store=store,
         )
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
         results = kb.retrieve_raw("会员权益")
         assert isinstance(results, list)
         if results:
@@ -693,7 +701,7 @@ class TestRetrieveRaw:
             vector_store=store,
             retriever=retriever,
         )
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
         results = kb.retrieve_raw("会员权益", mode="vector")
         retriever.hybrid.assert_not_called()
         assert isinstance(results, list)
@@ -741,7 +749,7 @@ class TestGracefulDegradationWithGraph:
             vector_store=store,
             graph_store=disabled_graph,
         )
-        result = kb.ingest_document("tests/fixtures/sample.md")
+        result = _ingest(kb, "tests/fixtures/sample.md")
 
         assert result["chunk_count"] > 0
         docs = store.list_documents()
@@ -756,7 +764,7 @@ class TestGracefulDegradationWithGraph:
             vector_store=store,
             # graph_store=None, extractor=None, retriever=None (defaults)
         )
-        result = kb.ingest_document("tests/fixtures/sample.md")
+        result = _ingest(kb, "tests/fixtures/sample.md")
 
         # Plan-01 fields still present
         assert "filename" in result
@@ -774,7 +782,7 @@ class TestGracefulDegradationWithGraph:
             chunker=Chunker(),
             vector_store=store,
         )
-        kb.ingest_document("tests/fixtures/sample.md")
+        _ingest(kb, "tests/fixtures/sample.md")
 
         result = kb.retrieve("会员权益")
         assert isinstance(result, str)
@@ -794,7 +802,7 @@ class TestGracefulDegradationWithGraph:
             vector_store=store,
             extractor=disable_extractor,
         )
-        result = kb.ingest_document("tests/fixtures/sample.md")
+        result = _ingest(kb, "tests/fixtures/sample.md")
 
         assert result["chunk_count"] > 0
         assert result["entity_count"] == 0

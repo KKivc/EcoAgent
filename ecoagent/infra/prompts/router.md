@@ -22,30 +22,39 @@
 
 ```
 用户：你好
-→ {"decision": "general"}
+→ {"decision": "general", "confidence": 0.95}
 
 用户：华为P60多少钱
-→ {"decision": "product"}
+→ {"decision": "product", "confidence": 0.95}
 
 用户：查一下我的订单
-→ {"decision": "order"}
+→ {"decision": "order", "confidence": 0.95}
 
 用户：退货政策是什么
-→ {"decision": "policy"}
+→ {"decision": "policy", "confidence": 0.9}
 
 用户：退昨天那个订单，再帮我看看有没有新的耳机
-→ {"decision": "mixed", "plan": ["order", "product"]}
+→ {"decision": "mixed", "confidence": 0.8, "plan": ["order", "product"]}
 
 用户：算了不退了，先看看耳机
-→ {"decision": "product"}
+→ {"decision": "product", "confidence": 0.85}
 ```
+
+## 置信度要求
+
+每个分类必须附带 `confidence`（0.0 ~ 1.0），反映你对分类的确信程度：
+
+- **0.9 以上**：用户意图明确，关键词或上下文强匹配
+- **0.7 ~ 0.9**：有一定把握，但存在少量歧义
+- **0.5 ~ 0.7**：有倾向但不确信，可能需进一步确认
+- **0.5 以下**：猜测，主要靠排除法推断
 
 ## 输出格式
 
 仅返回 JSON，不要有其他内容：
 
-- 单一类别：`{"decision": "product"}`
-- 混合类别：`{"decision": "mixed", "plan": ["order", "product"]}`
+- 单一类别：`{"decision": "product", "confidence": 0.95}`
+- 混合类别：`{"decision": "mixed", "confidence": 0.8, "plan": ["order", "product"]}`
   plan 数组按**对用户的影响程度**降序排列（问题优先于咨询）
 
 对话历史：
