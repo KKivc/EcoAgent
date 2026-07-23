@@ -412,3 +412,51 @@ class TestRRFFusion:
         )
         results = await hr.search(user_id=1, query="BM25", top_k=5)
         assert results[0]["content"] == "BM25匹配好"
+
+
+# ═══════════════════════════════════════════════════════════
+# Slice 5: Degradation — 单一路径故障时降级
+# ═══════════════════════════════════════════════════════════
+
+
+class TestDegradation:
+    """单一路径不可用时的降级行为。"""
+
+    @pytest.mark.asyncio
+    async def test_chroma_fails_bm25_still_returns(self, mock_chroma, mock_bm25):
+        """ChromaDB 异常 → BM25 结果仍然返回。"""
+        mock_chroma.query.side_effect = ValueError("ChromaDB unavailable")
+        mock_bm25.search.return_value = [
+            {"doc_id": "b1", "content": "来自 BM25 的结果", "source_msg_id": "m3",
+             "thread_id": "t1", "type": "fact", "timestamp": "1", "score": 2.0},
+        ]
+
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        results = await hr.search(user_id=1, query="手机", top_k=5)
+
+        assert len(results) == 1
+        assert results[0]["content"] == "来自 BM25 的结果"
+        assert results[0]["bm25_score"] == 2.0
+        assert results[0]["distance"] is None
+
+    @pytest.mark.asyncio
+    async def test_both_fail_returns_empty(self, mock_chroma, mock_bm25):
+        """两个检索器都异常 → 返回空列表。"""
+        mock_chroma.query.side_effect = ValueError("ChromaDB unavailable")
+        mock_bm25.search.side_effect = RuntimeError("BM25 unavailable")
+
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        results = await hr.search(user_id=1, query="手机", top_k=5)
+        assert results == []
+
+    @pytest.mark.asyncio
+    async def test_both_no_results_returns_empty(self, mock_chroma, mock_bm25):
+        """两个检索器都无匹配 → 返回空列表。"""
+        mock_chroma.query.return_value = {
+            "documents": [[]], "metadatas": [[]], "distances": [[]], "ids": [[]],
+        }
+        mock_bm25.search.return_value = []
+
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        results = await hr.search(user_id=1, query="不存在的内容", top_k=5)
+        assert results == []
