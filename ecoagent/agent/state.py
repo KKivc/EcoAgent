@@ -154,6 +154,16 @@ def _merge_working_memory(
     return merged
 
 
+def _merge_memory_tool_results(
+    existing: list[dict] | None,
+    update: list[dict],
+) -> list[dict]:
+    """合并 _memory_tool_results 列表（追加而非覆盖）。"""
+    merged = list(existing) if existing is not None else []
+    merged.extend(update)
+    return merged
+
+
 class SupervisorState(TypedDict):
     """Supervisor 图状态。
 
@@ -189,4 +199,12 @@ class SupervisorState(TypedDict):
 
     各 node 只写入自己负责的子字段，merge reducer 自动合并。
     默认值由 WorkingMemory.default() 提供，初始化时可由外部覆盖。
+    """
+
+    _memory_tool_results: Annotated[list[dict], _merge_memory_tool_results]
+    """MemoryTool 调用结果记录（按调用顺序追加）。
+
+    LLM 通过工具调用调用记忆工具时，结果记录在此列表。
+    graph 节点也可通过此字段传递工具执行结果。
+    使用 merge reducer 追加而非覆盖。
     """

@@ -16,6 +16,7 @@ from ecoagent.tools.base import BaseTool, ToolSpec
 from ecoagent.tools.kb_search import KBSearchTool
 from ecoagent.tools.logistics import LogisticsTrackTool
 from ecoagent.tools.membership import MembershipQueryTool
+from ecoagent.tools.memory import MemoryTool
 from ecoagent.tools.order import OrderQueryTool, OrderReturnTool
 from ecoagent.tools.product import ProductDetailTool, ProductSearchTool
 from ecoagent.tools.registry import ToolRegistry
@@ -24,6 +25,7 @@ __all__ = [
     "BaseTool",
     "ToolSpec",
     "ToolRegistry",
+    "MemoryTool",
     "ProductSearchTool",
     "ProductDetailTool",
     "OrderQueryTool",
@@ -54,6 +56,7 @@ def create_registry(session: AsyncSession) -> ToolRegistry:
     r.register(LogisticsTrackTool(session=session))
     r.register(KBSearchTool())
     r.register(MembershipQueryTool(session=session))
+    r.register(MemoryTool())
     return r
 
 
