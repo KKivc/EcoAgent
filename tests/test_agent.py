@@ -140,6 +140,7 @@ class TestCustomerServiceAgentInit:
     def test_agent_has_supervisor_graph_nodes(self, agent):
         """graph 包含 Supervisor 预期节点"""
         nodes = {name for name, _ in agent.graph.nodes.items()}
+        assert "extract_entities" in nodes
         assert "supervisor_routing" in nodes
         assert "synthesize" in nodes
         assert "execute_product" in nodes
@@ -147,12 +148,12 @@ class TestCustomerServiceAgentInit:
         assert "execute_policy" in nodes
 
     def test_agent_has_supervisor_entry_point(self, agent):
-        """入口点为 supervisor_routing"""
+        """入口点为 extract_entities（→ supervisor_routing）"""
         graph_info = agent.graph.get_graph()
         start_edges = [e for e in graph_info.edges if e[0] == "__start__"]
         assert len(start_edges) > 0
         target_nodes = {e[1] for e in start_edges}
-        assert "supervisor_routing" in target_nodes
+        assert "extract_entities" in target_nodes
 
     def test_agent_has_synthesize_to_end(self):
         """synthesize → END"""

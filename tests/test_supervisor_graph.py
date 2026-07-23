@@ -28,15 +28,15 @@ class TestBuildSupervisorGraph:
         assert "supervisor_routing" in nodes
         assert "synthesize" in nodes
 
-    def test_entry_point_is_supervisor_routing(self):
-        """入口点为 supervisor_routing"""
+    def test_entry_point_is_extract_entities(self):
+        """入口点为 extract_entities"""
         llm = MockLLMClient()
         graph = build_supervisor_graph(llm_client=llm)
         graph_info = graph.get_graph()
         start_edges = [e for e in graph_info.edges if e[0] == "__start__"]
         assert len(start_edges) > 0
         targets = {e[1] for e in start_edges}
-        assert "supervisor_routing" in targets
+        assert "extract_entities" in targets
 
     def test_synthesize_has_edge_to_end(self):
         """synthesize → END 边存在"""
@@ -54,10 +54,9 @@ class TestSupervisorGraphE2E:
 
     @pytest.mark.asyncio
     async def test_general_intent_goes_through_synthesize(self):
-        """general 意图：supervisor_routing → synthesize → END"""
+        """general 意图（无 Worker）→ extract_entities → synthesize → END
+        routing_decision 不设置（无 supervisor_routing 节点执行）。"""
         llm = MockLLMClient()
-        llm.set_chat_response(LLMResponse(content='{"decision": "general"}'))
-
         graph = build_supervisor_graph(llm_client=llm)
         result = await graph.ainvoke(
             {
@@ -70,16 +69,15 @@ class TestSupervisorGraphE2E:
             }
         )
 
-        # 最终 state 应标记为 done
+        # 无 Worker 时仅 extract_entities → synthesize，routing 不执行
         assert result["current_phase"] == "done"
-        assert result["routing_decision"] == "general"
+        # routing_decision 未被设置（supervisor_routing 未执行）
+        assert result["routing_decision"] is None
 
     @pytest.mark.asyncio
     async def test_product_intent_without_worker_goes_to_synthesize(self):
         """product 意图（无 Worker）→ synthesize → END"""
         llm = MockLLMClient()
-        llm.set_chat_response(LLMResponse(content='{"decision": "product"}'))
-
         graph = build_supervisor_graph(llm_client=llm)
         result = await graph.ainvoke(
             {
@@ -93,7 +91,7 @@ class TestSupervisorGraphE2E:
         )
 
         assert result["current_phase"] == "done"
-        assert result["routing_decision"] == "product"
+        assert result["routing_decision"] is None
 
     @pytest.mark.asyncio
     async def test_graph_preserves_messages(self):
@@ -213,7 +211,7 @@ class TestSupervisorGraphEdgeCases:
 
     @pytest.mark.asyncio
     async def test_graph_greeting_routing(self):
-        """问候输入 → LLM general → general_reply → synthesize → done"""
+        """问候输入（无 Worker）→ synthesize（不触发 routing）"""
         llm = MockLLMClient()
         llm.set_chat_response(LLMResponse(content='{"decision": "general"}'))
         graph = build_supervisor_graph(llm_client=llm)
@@ -229,11 +227,11 @@ class TestSupervisorGraphEdgeCases:
         )
 
         assert result["current_phase"] == "done"
-        assert result["routing_decision"] == "general"
+        assert result["routing_decision"] is None  # 无 Worker 时 routing 不执行
 
     @pytest.mark.asyncio
     async def test_graph_order_routing(self):
-        """订单输入 → LLM order → synthesize（无 Worker）"""
+        """订单输入（无 Worker）→ synthesize"""
         llm = MockLLMClient()
         llm.set_chat_response(LLMResponse(content='{"decision": "order"}'))
         graph = build_supervisor_graph(llm_client=llm)
@@ -249,7 +247,7 @@ class TestSupervisorGraphEdgeCases:
         )
 
         assert result["current_phase"] == "done"
-        assert result["routing_decision"] == "order"
+        assert result["routing_decision"] is None  # 无 Worker 时 routing 不执行
 
     @pytest.mark.asyncio
     async def test_all_workers_fail(self):
@@ -355,10 +353,11 @@ class TestSupervisorGraphEdgeCases:
 
     @pytest.mark.asyncio
     async def test_no_llm_routing_fallback(self):
-        """LLM 返回无法解析的内容 → general，不调度 Worker"""
+        """LLM 返回无法解析的内容 → general（有 Worker 时 routing 执行）"""
         llm = MockLLMClient()
         llm.set_chat_response(LLMResponse(content="我不理解"))
 
+        # 无 Worker 时 routing 不执行，无意义
         graph = build_supervisor_graph(llm_client=llm)
         result = await graph.ainvoke(
             {
@@ -372,4 +371,4 @@ class TestSupervisorGraphEdgeCases:
         )
 
         assert result["current_phase"] == "done"
-        assert result["routing_decision"] == "general"
+        assert result["routing_decision"] is None

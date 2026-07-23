@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
@@ -145,6 +146,14 @@ def _make_worker_nodes(
                         "trace_steps": result.trace_steps,
                     }
                 },
+                "working_memory": {
+                    "execution": {
+                        "phase": "executing",
+                        "current_worker": _name,
+                        "worker_input": user_input,
+                        "errors": [result.error] if result.error else [],
+                    }
+                },
             }
 
         nodes[f"execute_{name}"] = _execute
@@ -206,10 +215,83 @@ async def _synthesize(
         else:
             response_text = ""
 
+    # ── 构建推理轨迹 ──
+    trail = _build_reasoning_trail(state, response_text, worker_results, valid, errors)
+
     return {
         "current_phase": "done",
         "_final_response": response_text,
+        "working_memory": {
+            "reasoning_trail": trail,
+        },
     }
+
+
+def _build_reasoning_trail(
+    state: SupervisorState,
+    response_text: str,
+    worker_results: dict,
+    valid_workers: dict[str, dict],
+    failed_workers: dict[str, str],
+) -> list[dict[str, Any]]:
+    """从 state 构建推理轨迹列表。"""
+    now = datetime.now(timezone.utc).isoformat()
+    wm = state.get("working_memory") or {}
+    intent = wm.get("intent", {}) or {}
+    execution = wm.get("execution", {}) or {}
+    trail: list[dict[str, Any]] = []
+
+    # Step 1: 路由
+    original_query = intent.get("original_query", "")
+    if intent.get("label"):
+        trail.append({
+            "type": "routing",
+            "description": f"意图路由：{intent['label']}",
+            "input_summary": original_query or "(无查询)",
+            "output_summary": f"路由决策：{intent['label']}（置信度 {intent.get('confidence', 'N/A')}）",
+            "latency_ms": 0.0,
+            "timestamp": now,
+        })
+
+    # Step 2: Worker 执行（从 worker_results 而非 execution 状态）
+    for name, info in worker_results.items():
+        if not isinstance(info, dict):
+            continue
+        err = info.get("error")
+        resp = info.get("response", "")
+        trace = info.get("trace_steps", [])
+        trail.append({
+            "type": "execution",
+            "description": f"Worker 执行：{name}" + ("（失败）" if err else ""),
+            "input_summary": execution.get("worker_input", original_query) or "(无输入)",
+            "output_summary": err or (resp[:200] + "…" if len(resp) > 200 else resp),
+            "latency_ms": 0.0,
+            "timestamp": now,
+        })
+        # Step 2b: Worker 内部工具调用（如果 trace_steps 有记录）
+        for step in trace:
+            if isinstance(step, dict) and step.get("type") == "tool_execution":
+                trail.append({
+                    "type": "tool_call",
+                    "description": f"工具调用：{step.get('tool', 'unknown')}",
+                    "input_summary": str(step.get("arguments", {}))[:200],
+                    "output_summary": "(参见执行结果)",
+                    "latency_ms": 0.0,
+                    "timestamp": now,
+                })
+
+    # Step 3: 合成
+    trail.append({
+        "type": "synthesis",
+        "description": "回复合成",
+        "input_summary": f"从 {len(valid_workers)} 个 Worker 结果合成回复"
+        + (f"，{len(failed_workers)} 个失败" if failed_workers else ""),
+        "output_summary": response_text[:200] + "…" if len(response_text) > 200 else response_text,
+        "latency_ms": 0.0,
+        "timestamp": now,
+    })
+
+    return trail
 
 
 async def _llm_synthesize(
@@ -269,6 +351,17 @@ async def _plan_dispatch(state: SupervisorState) -> dict[str, Any]:
     }
 
 
+async def _extract_entities(state: SupervisorState) -> dict[str, Any]:
+    """实体提取节点（stub）— 空实现，后续切正则/LLM 提取。
+
+    当前版本为占位节点，不执行实际提取。
+    后续 Slice 可在此处添加对 user message 的实体识别，
+    将结果写入 working_memory.entities。
+    """
+    # stub: 不提取任何实体，返回空字典（merge reducer 不产生影响）
+    return {}
+
+
 # ── 图构建 ───────────────────────────────────────────
 
 
@@ -296,6 +389,7 @@ def build_supervisor_graph(
 
     # ── 核心节点 ──
     builder.add_node("supervisor_routing", supervisor_routing_node(llm_client))
+    builder.add_node("extract_entities", _extract_entities)
 
     # plan_dispatch 仅在有 Worker 时添加
     if worker_names:
@@ -318,9 +412,11 @@ def build_supervisor_graph(
 
     # ── 无 Worker 时跳过 LLM 路由，省一次 LLM 调用 ──
     if not worker_names:
-        builder.set_entry_point("synthesize")
+        builder.set_entry_point("extract_entities")
+        builder.add_edge("extract_entities", "synthesize")
     else:
-        builder.set_entry_point("supervisor_routing")
+        builder.set_entry_point("extract_entities")
+        builder.add_edge("extract_entities", "supervisor_routing")
 
     # ── 条件边工厂 ──
     decide_next = _make_decide_next(worker_names)

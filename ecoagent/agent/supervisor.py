@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timezone
 from typing import Any
 
 from langchain_core.messages import BaseMessage as LangChainBaseMessage
@@ -129,22 +130,43 @@ def supervisor_routing_node(
         messages = state.get("messages", [])
         plan = state.get("plan") or []
 
+        # ── 获取最后一条用户消息（用于 intent tracking） ──
+        original_query = ""
+        for m in reversed(messages):
+            if hasattr(m, "type") and m.type == "human":
+                original_query = m.content or ""
+                break
+
         # ── 场景 A：plan 队列非空（mixed 意图的后续路由） ──
-        # supervisor_routing 被再次调用，说明 plan 还有剩余
-        # 但此时应走 plan_dispatch（graph 条件边处理），这里不重复 pop
         if plan:
             return {
                 "current_phase": "executing",
                 "times": state.get("times", 0),
+                "working_memory": {
+                    "intent": {
+                        "label": plan[0] if plan else "general",
+                        "original_query": original_query,
+                        "confidence": 1.0,
+                        "resolved_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                },
             }
 
         # ── LLM 路由 ──
         decision, new_plan = await route_intent(messages, llm_client)
 
-        update = {
+        update: dict[str, Any] = {
             "routing_decision": decision,
             "plan": new_plan if decision == "mixed" else None,
             "times": state.get("times", 0) + 1,
+            "working_memory": {
+                "intent": {
+                    "label": decision,
+                    "original_query": original_query,
+                    "confidence": 1.0,
+                    "resolved_at": datetime.now(timezone.utc).isoformat(),
+                }
+            },
         }
 
         if decision in ("product", "order", "policy", "mixed"):
