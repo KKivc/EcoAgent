@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from ecoagent.memory.bm25_index import BM25Index
+from ecoagent.memory.distiller import SessionDistiller
 
 __all__ = [
     "BM25Index",
+    "SessionDistiller",
 ]
