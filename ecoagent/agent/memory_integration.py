@@ -28,13 +28,17 @@ class AgentMemoryPlugin:
         history = await plugin.get_history(thread_id)
     """
 
-    def __init__(self, config: Config) -> None:
+    def __init__(self, config: Config, distiller: Any = None) -> None:
         """初始化记忆插件。
 
         Args:
             config: EcoAgent 全局配置。用于创建数据库引擎和 ChromaDB 客户端。
+            distiller: 可选的 SessionDistiller 实例。传入后在 save_exchange 末尾
+                       自动触发对话蒸馏（异步 fire-and-forget）。
         """
         from ecoagent.infra.memory import LongTermMemory, ShortTermMemory
+
+        self._distiller = distiller
 
         # ShortTermMemory: 优先用真实 Redis，不可用降级 fakeredis
         self._redis_client: Any = None
@@ -124,16 +128,38 @@ class AgentMemoryPlugin:
     async def save_exchange(self, thread_id: str, user_msg: str, assistant_msg: str) -> None:
         """保存一次对话到短期记忆。
 
+        如果配置了 ``distiller``，在保存后异步触发对话蒸馏（fire-and-forget），
+        蒸馏失败不阻塞主流程。
+
         Args:
             thread_id: 会话 ID。
             user_msg: 用户消息。
             assistant_msg: 助手回复。
         """
+        user_mid: str | None = None
+        asst_mid: str | None = None
         try:
-            await self.stm.append(thread_id, "user", user_msg)
-            await self.stm.append(thread_id, "assistant", assistant_msg)
+            user_mid = await self.stm.append(thread_id, "user", user_msg)
+            asst_mid = await self.stm.append(thread_id, "assistant", assistant_msg)
         except Exception:
             logger.warning("save_exchange failed for thread %s", thread_id, exc_info=True)
+            return
+
+        # ── 触发轻量蒸馏（fire-and-forget） ────────
+        if self._distiller is not None:
+            try:
+                import asyncio
+
+                asyncio.create_task(
+                    self._distiller.distill_one_turn(
+                        thread_id=thread_id,
+                        user_msg=user_msg,
+                        assistant_msg=assistant_msg,
+                        source_msg_ids=(user_mid or "", asst_mid or ""),
+                    )
+                )
+            except Exception:
+                logger.warning("save_exchange: distillation trigger failed for thread %s", thread_id, exc_info=True)
 
     # ── 历史读取 ──────────────────────────────────────
 
