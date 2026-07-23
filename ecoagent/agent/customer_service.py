@@ -78,6 +78,12 @@ class CustomerServiceAgent:
             "worker_results": {},
             "current_phase": "routing",
             "_final_response": "",
+            "working_memory": {
+                "intent": {},
+                "entities": {},
+                "execution": {"phase": "routing", "errors": []},
+                "reasoning_trail": [],
+            },
         }
 
         result = await self.graph.ainvoke(
