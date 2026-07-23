@@ -169,3 +169,87 @@ class TestChromaSearch:
         hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
         results = await hr.search(user_id=1, query="不存在的内容", top_k=5)
         assert results == []
+
+
+# ═══════════════════════════════════════════════════════════
+# Slice 3: BM25 full-text search path
+# ═══════════════════════════════════════════════════════════
+
+
+class TestBM25Search:
+    """BM25 全文检索路径。"""
+
+    @pytest.mark.asyncio
+    async def test_bm25_returns_results_mapped_to_memory_hit(self, mock_chroma, mock_bm25):
+        """BM25 返回结果 → 正确映射到 MemoryHit。"""
+        # ChromaDB 无结果
+        mock_chroma.query.return_value = {
+            "documents": [[]], "metadatas": [[]], "distances": [[]], "ids": [[]],
+        }
+        mock_bm25.search.return_value = [
+            {"doc_id": "b1", "content": "华为手机评测", "source_msg_id": "m3",
+             "thread_id": "t2", "type": "fact", "timestamp": "1", "score": 2.5},
+            {"doc_id": "b2", "content": "苹果价格", "source_msg_id": "m4",
+             "thread_id": "t2", "type": "preference", "timestamp": "2", "score": 1.8},
+        ]
+
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        results = await hr.search(user_id=1, query="华为", top_k=5)
+
+        assert len(results) == 2
+        assert results[0]["content"] == "华为手机评测"
+        assert results[0]["type"] == "fact"
+        assert results[0]["source_msg_id"] == "m3"
+        assert results[0]["thread_id"] == "t2"
+        assert results[0]["distance"] is None
+        assert results[0]["bm25_score"] == 2.5
+
+        assert results[1]["content"] == "苹果价格"
+        assert results[1]["bm25_score"] == 1.8
+
+    @pytest.mark.asyncio
+    async def test_bm25_empty_when_chroma_has_results(self, mock_chroma, mock_bm25):
+        """ChromaDB 有结果 + BM25 无结果 → 仅返回 Chroma 结果。"""
+        mock_chroma.query.return_value = {
+            "documents": [["手机评测内容"]],
+            "metadatas": [[{"type": "fact", "source_msg_id": "m1", "thread_id": "t1"}]],
+            "distances": [[0.25]],
+            "ids": [["id1"]],
+        }
+        mock_bm25.search.return_value = []  # BM25 无结果
+
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        results = await hr.search(user_id=1, query="手机", top_k=5)
+
+        assert len(results) == 1
+        assert results[0]["content"] == "手机评测内容"
+        assert results[0]["distance"] == 0.25
+        assert results[0]["bm25_score"] is None
+
+    @pytest.mark.asyncio
+    async def test_bm25_search_called_with_query(self, mock_chroma, mock_bm25):
+        """BM25 search 调用传入正确的 query 和 top_k。"""
+        mock_chroma.query.return_value = {
+            "documents": [[]], "metadatas": [[]], "distances": [[]], "ids": [[]],
+        }
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        await hr.search(user_id=1, query="华为手机", top_k=3)
+
+        mock_bm25.search.assert_called_once_with("华为手机", top_k=3)
+
+    @pytest.mark.asyncio
+    async def test_bm25_failure_does_not_block_dense(self, mock_chroma, mock_bm25):
+        """BM25 抛出异常 → 仅返回 Chroma 结果，不崩溃。"""
+        mock_chroma.query.return_value = {
+            "documents": [["来自 Chroma 的结果"]],
+            "metadatas": [[{"type": "fact", "source_msg_id": "m1", "thread_id": "t1"}]],
+            "distances": [[0.3]],
+            "ids": [["id1"]],
+        }
+        mock_bm25.search.side_effect = RuntimeError("BM25 broken")
+
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        results = await hr.search(user_id=1, query="手机", top_k=5)
+
+        assert len(results) == 1
+        assert results[0]["content"] == "来自 Chroma 的结果"

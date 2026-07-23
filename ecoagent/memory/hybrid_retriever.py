@@ -85,12 +85,12 @@ class HybridRetriever:
         dense_hits = await self._search_dense(user_id, query, top_k)
 
         # Step 2: BM25 全文检索
-        # （将在后续 slice 中实现）
+        bm25_hits = await self._search_bm25(query, top_k)
 
-        # Step 3: RRF 融合
-        # （将在后续 slice 中实现）
-
-        return dense_hits
+        # Step 3: 合并（Slice 4 将替换为 RRF）
+        combined = list(dense_hits)
+        combined.extend(bm25_hits)
+        return combined
 
     async def _search_dense(
         self,
@@ -129,3 +129,31 @@ class HybridRetriever:
                 "bm25_score": None,
             })
         return hits
+
+    async def _search_bm25(
+        self,
+        query: str,
+        top_k: int,
+    ) -> list[MemoryHit]:
+        """BM25 全文检索。"""
+        try:
+            raw = await self._bm25_index.search(query, top_k=top_k)
+        except Exception:
+            logger.warning("HybridRetriever: BM25 search failed", exc_info=True)
+            return []
+
+        if not raw:
+            return []
+
+        return [
+            {
+                "content": r["content"],
+                "type": r.get("type", "fact"),
+                "source_msg_id": r.get("source_msg_id", ""),
+                "thread_id": r.get("thread_id", ""),
+                "score": 0.0,  # Slice 4: RRF
+                "distance": None,
+                "bm25_score": r.get("score"),
+            }
+            for r in raw
+        ]
