@@ -72,6 +72,11 @@ class HybridRetriever:
     ) -> list[MemoryHit]:
         """混合检索：Dense + BM25 → RRF 融合排序。
 
+        RRF 公式：
+            score = 1/(k + rank_dense) * w_dense + 1/(k + rank_bm25) * w_bm25
+
+        同一内容在 dense 和 BM25 中同时出现 → 合并为一条，score 为两者 RRF 之和。
+
         Args:
             user_id: 用户 ID（用于 ChromaDB 筛选）。
             query: 查询文本。
@@ -87,10 +92,73 @@ class HybridRetriever:
         # Step 2: BM25 全文检索
         bm25_hits = await self._search_bm25(query, top_k)
 
-        # Step 3: 合并（Slice 4 将替换为 RRF）
-        combined = list(dense_hits)
-        combined.extend(bm25_hits)
-        return combined
+        # Step 3: RRF 融合
+        return self._rrf_fuse(dense_hits, bm25_hits, top_k)
+
+    @staticmethod
+    def _rrf_fuse(
+        dense_hits: list[MemoryHit],
+        bm25_hits: list[MemoryHit],
+        top_k: int,
+        w_dense: float = 0.5,
+        w_bm25: float = 0.5,
+        k: int = 60,
+    ) -> list[MemoryHit]:
+        """RRF 融合 — 去重 + 融合得分 + 排序 + top_k 截断。
+
+        Args:
+            dense_hits: ChromaDB 命中列表（按距离升序，最近在前）。
+            bm25_hits: BM25 命中列表（按 BM25 分数降序）。
+            top_k: 返回条数上限。
+            w_dense: 密集检索权重。
+            w_bm25: BM25 权重。
+            k: RRF 常数。
+
+        Returns:
+            按 RRF 分数降序排列的 ``MemoryHit`` 列表。
+        """
+        if not dense_hits and not bm25_hits:
+            return []
+
+        # 用 content 作为去重 key
+        # 结构：{content: {"hit": MemoryHit, "dense_rank": int | None, "bm25_rank": int | None}}
+        merged: dict[str, dict] = {}
+
+        for rank, hit in enumerate(dense_hits):
+            key = hit["content"]
+            merged[key] = {
+                "hit": dict(hit),  # 浅拷贝
+                "dense_rank": rank,
+                "bm25_rank": None,
+            }
+
+        for rank, hit in enumerate(bm25_hits):
+            key = hit["content"]
+            if key in merged:
+                merged[key]["bm25_rank"] = rank
+                # 合并 BM25 的 bm25_score（dense 的 hit 已有 source_msg_id，type 一致）
+                merged[key]["hit"]["bm25_score"] = hit["bm25_score"]
+            else:
+                merged[key] = {
+                    "hit": dict(hit),
+                    "dense_rank": None,
+                    "bm25_rank": rank,
+                }
+
+        # 计算 RRF 分数并排序
+        scored = []
+        for entry in merged.values():
+            hit = entry["hit"]
+            rrf_score = 0.0
+            if entry["dense_rank"] is not None:
+                rrf_score += (1.0 / (k + entry["dense_rank"])) * w_dense
+            if entry["bm25_rank"] is not None:
+                rrf_score += (1.0 / (k + entry["bm25_rank"])) * w_bm25
+            hit["score"] = round(rrf_score, 6)
+            scored.append(hit)
+
+        scored.sort(key=lambda h: h["score"], reverse=True)
+        return scored[:top_k]
 
     async def _search_dense(
         self,

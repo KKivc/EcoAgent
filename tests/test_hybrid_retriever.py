@@ -253,3 +253,162 @@ class TestBM25Search:
 
         assert len(results) == 1
         assert results[0]["content"] == "来自 Chroma 的结果"
+
+
+# ═══════════════════════════════════════════════════════════
+# Slice 4: RRF fusion — dedup + Reciprocal Rank Fusion
+# ═══════════════════════════════════════════════════════════
+
+
+class TestRRFFusion:
+    """RRF 融合排序与去重。"""
+
+    def _setup_both_sources(
+        self, mock_chroma, mock_bm25, chroma_docs, chroma_mds, chroma_dists, bm25_results
+    ):
+        """辅助：同时设置 Chroma + BM25 mock 数据。"""
+        mock_chroma.query.return_value = {
+            "documents": [chroma_docs] if chroma_docs else [[]],
+            "metadatas": [chroma_mds] if chroma_mds else [[]],
+            "distances": [chroma_dists] if chroma_dists else [[]],
+            "ids": [[f"id_{i}" for i in range(len(chroma_docs))]] if chroma_docs else [[]],
+        }
+        mock_bm25.search.return_value = bm25_results
+
+    @pytest.mark.asyncio
+    async def test_rrf_same_content_dedup(self, mock_chroma, mock_bm25):
+        """同一内容出现在两个来源 → 融合为一条，score 为两者 RRF 之和。"""
+        self._setup_both_sources(
+            mock_chroma,
+            mock_bm25,
+            chroma_docs=["华为手机很好用"],
+            chroma_mds=[{"type": "fact", "source_msg_id": "m1", "thread_id": "t1"}],
+            chroma_dists=[0.15],
+            bm25_results=[
+                {"doc_id": "b1", "content": "华为手机很好用",
+                 "source_msg_id": "m1", "thread_id": "t1",
+                 "type": "fact", "timestamp": "1", "score": 2.5},
+            ],
+        )
+
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        results = await hr.search(user_id=1, query="华为", top_k=5)
+
+        assert len(results) == 1  # 去重
+        hit = results[0]
+        assert hit["content"] == "华为手机很好用"
+        # RRF: 1/(60+0)*0.5 + 1/(60+0)*0.5 ≈ 0.01667
+        # Dense rank 0, BM25 rank 0 => 0.5/60 + 0.5/60 = 0.01667
+        assert hit["source_msg_id"] == "m1"
+        assert hit["thread_id"] == "t1"
+        assert hit["distance"] == 0.15
+        assert hit["bm25_score"] == 2.5
+        assert isinstance(hit["score"], float)
+
+    @pytest.mark.asyncio
+    async def test_rrf_top_k_truncation(self, mock_chroma, mock_bm25):
+        """融合后只返回 top_k 条。"""
+        self._setup_both_sources(
+            mock_chroma,
+            mock_bm25,
+            chroma_docs=["A", "B", "C"],
+            chroma_mds=[
+                {"type": "fact", "source_msg_id": f"m{i}", "thread_id": "t1"}
+                for i in range(3)
+            ],
+            chroma_dists=[0.1, 0.2, 0.3],
+            bm25_results=[
+                {"doc_id": f"b{i}", "content": c, "source_msg_id": f"m{i}",
+                 "thread_id": "t1", "type": "fact", "timestamp": "1", "score": 1.0}
+                for i, c in enumerate(["D", "E"])
+            ],
+        )
+
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        results = await hr.search(user_id=1, query="test", top_k=2)
+
+        assert len(results) == 2
+
+    @pytest.mark.asyncio
+    async def test_rrf_ordering_by_score(self, mock_chroma, mock_bm25):
+        """RRF 排序 — Score 高的在前。"""
+        self._setup_both_sources(
+            mock_chroma,
+            mock_bm25,
+            chroma_docs=["热门A", "冷门B"],
+            chroma_mds=[
+                {"type": "fact", "source_msg_id": "m1", "thread_id": "t1"},
+                {"type": "fact", "source_msg_id": "m2", "thread_id": "t1"},
+            ],
+            chroma_dists=[0.05, 0.5],
+            bm25_results=[],
+        )
+
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        results = await hr.search(user_id=1, query="test", top_k=5)
+
+        # Chroma-only: RRF score = 1/(60+rank) * 0.5
+        # A: rank=0 → 0.5/60 = 0.00833
+        # B: rank=1 → 0.5/61 = 0.00820
+        assert len(results) == 2
+        assert results[0]["content"] == "热门A"
+        assert results[1]["content"] == "冷门B"
+        assert results[0]["score"] > results[1]["score"]
+
+    @pytest.mark.asyncio
+    async def test_rrf_score_is_reasonable(self, mock_chroma, mock_bm25):
+        """RRF 分数在合理范围内。"""
+        self._setup_both_sources(
+            mock_chroma,
+            mock_bm25,
+            chroma_docs=["华为手机", "苹果手机", "小米手机"],
+            chroma_mds=[
+                {"type": "fact", "source_msg_id": f"m{i}", "thread_id": "t1"}
+                for i in range(3)
+            ],
+            chroma_dists=[0.1, 0.2, 0.3],
+            bm25_results=[
+                {"doc_id": "b1", "content": "华为手机", "source_msg_id": "m0",
+                 "thread_id": "t1", "type": "fact", "timestamp": "1", "score": 3.0},
+            ],
+        )
+
+        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
+        results = await hr.search(user_id=1, query="华为", top_k=3)
+
+        # "华为手机" 在两边 rank=0 → RRF=0.5/60+0.5/60=0.01667
+        # "苹果手机" 只在 dense rank=1 → RRF=0.5/61=0.00820
+        # "小米手机" 只在 dense rank=2 → RRF=0.5/62=0.00806
+        assert len(results) == 3
+        assert results[0]["content"] == "华为手机"  # 两边都匹配 → 最高分
+        assert results[0]["distance"] == 0.1
+        assert results[0]["bm25_score"] == 3.0
+        # 验证分数递减
+        scores = [r["score"] for r in results]
+        assert all(scores[i] >= scores[i + 1] for i in range(len(scores) - 1))
+
+    @pytest.mark.asyncio
+    async def test_rrf_custom_weights(self, mock_chroma, mock_bm25):
+        """自定义权重影响排序。"""
+        self._setup_both_sources(
+            mock_chroma,
+            mock_bm25,
+            chroma_docs=["BM25匹配好", "Chroma匹配好"],
+            chroma_mds=[
+                {"type": "fact", "source_msg_id": "m1", "thread_id": "t1"},
+                {"type": "fact", "source_msg_id": "m2", "thread_id": "t1"},
+            ],
+            chroma_dists=[0.4, 0.05],  # "BM25匹配好" 距离大（不相关）, "Chroma匹配好" 距离小
+            bm25_results=[
+                {"doc_id": "b1", "content": "BM25匹配好", "source_msg_id": "m1",
+                 "thread_id": "t1", "type": "fact", "timestamp": "1", "score": 5.0},
+            ],
+        )
+
+        # BM25 权重提升 → BM25 匹配的结果排第一
+        hr = HybridRetriever(
+            chroma_collection=mock_chroma, bm25_index=mock_bm25,
+            weights=(0.3, 0.7),
+        )
+        results = await hr.search(user_id=1, query="BM25", top_k=5)
+        assert results[0]["content"] == "BM25匹配好"
