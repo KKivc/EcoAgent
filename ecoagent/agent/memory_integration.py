@@ -11,6 +11,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+import asyncio
+
 from ecoagent.config import Config
 
 logger = logging.getLogger(__name__)
@@ -60,6 +62,7 @@ class AgentMemoryPlugin:
         # LongTermMemory: 可选，初始化失败时设为 None
         self.ltm: Any = None  # Any = LongTermMemory | None (avoid import-only typing)
         self._engine: Any = None
+        self._chroma_collection: Any = None
         try:
             self._engine = create_async_engine(config.database_url)
             session_factory = async_sessionmaker(self._engine, expire_on_commit=False)
@@ -67,17 +70,33 @@ class AgentMemoryPlugin:
             import chromadb
 
             chroma_client = chromadb.PersistentClient(path=config.chroma_path)
-            collection = chroma_client.get_or_create_collection(
+            self._chroma_collection = chroma_client.get_or_create_collection(
                 "ecoagent_facts",
                 metadata={"hnsw:space": "cosine"},
             )
 
             self.ltm = LongTermMemory(
                 session_factory=session_factory,
-                chroma_collection=collection,
+                chroma_collection=self._chroma_collection,
             )
         except Exception:
             logger.warning("LongTermMemory init failed — running without long-term memory", exc_info=True)
+
+        # HybridRetriever: 在 LTM 和 ChromaDB 之上构建，失败时降级为 Chroma-only
+        self._hybrid_retriever: Any = None
+        self._bm25_index: Any = None
+        if self._chroma_collection is not None:
+            try:
+                from ecoagent.memory.bm25_index import BM25Index
+                from ecoagent.memory.hybrid_retriever import HybridRetriever
+
+                self._bm25_index = BM25Index()
+                self._hybrid_retriever = HybridRetriever(
+                    chroma_collection=self._chroma_collection,
+                    bm25_index=self._bm25_index,
+                )
+            except Exception:
+                logger.warning("HybridRetriever init failed — falling back to Chroma-only", exc_info=True)
 
     # ── 用户画像注入 ──────────────────────────────────
 
@@ -105,22 +124,32 @@ class AgentMemoryPlugin:
     # ── 事实搜索注入 ──────────────────────────────────
 
     async def inject_facts(self, user_id: int, query: str) -> list[str]:
-        """从长期记忆搜索用户相关事实。
+        """从长期记忆搜索用户相关事实（HybridRetriever Dense+BM25 融合检索）。
 
         Args:
             user_id: 用户 ID（用于筛选）。
             query: 查询文本。
 
         Returns:
-            事实内容列表，或空列表（无结果 / LTM 不可用 / 异常）。
+            事实内容列表，或空列表（无结果 / 检索器不可用 / 异常）。
         """
+        # 优先使用 HybridRetriever（Dense + BM25 RRF 融合）
+        if self._hybrid_retriever is not None:
+            try:
+                hits = await self._hybrid_retriever.search(user_id, query)
+                return [h["content"] for h in hits]
+            except Exception:
+                logger.warning("inject_facts (hybrid) failed for user %s", user_id, exc_info=True)
+                return []
+
+        # 降级：纯 ChromaDB 检索（通过 LTM）
         if self.ltm is None:
             return []
         try:
             raw_facts = await self.ltm.search_facts(user_id, query)
             return [f["content"] for f in raw_facts]
         except Exception:
-            logger.warning("inject_facts failed for user %s", user_id, exc_info=True)
+            logger.warning("inject_facts (ltm) failed for user %s", user_id, exc_info=True)
             return []
 
     # ── 对话保存 ──────────────────────────────────────
@@ -148,8 +177,6 @@ class AgentMemoryPlugin:
         # ── 触发轻量蒸馏（fire-and-forget） ────────
         if self._distiller is not None:
             try:
-                import asyncio
-
                 asyncio.create_task(
                     self._distiller.distill_one_turn(
                         thread_id=thread_id,
@@ -184,14 +211,21 @@ class AgentMemoryPlugin:
 
     async def close(self) -> None:
         """释放数据库引擎和 Redis 客户端连接。"""
-        # 1) Redis 客户端（真实 Redis 连接需要关闭）
+        # 1) BM25 索引
+        if self._bm25_index is not None:
+            try:
+                await self._bm25_index.close()
+            except Exception:
+                logger.warning("BM25Index close failed", exc_info=True)
+
+        # 2) Redis 客户端（真实 Redis 连接需要关闭）
         if self._redis_client is not None:
             try:
                 await self.stm.close()
             except Exception:
                 logger.warning("STM close failed", exc_info=True)
 
-        # 2) SQLAlchemy 引擎
+        # 3) SQLAlchemy 引擎
         if self._engine is not None:
             try:
                 await self._engine.dispose()

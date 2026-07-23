@@ -77,22 +77,26 @@ class TestAgentMemoryPlugin:
 
     @pytest.mark.asyncio
     async def test_inject_facts_returns_content_list(self):
-        """事实存在 → 返回内容列表。"""
+        """事实存在 → HybridRetriever 返回内容列表。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
         cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
         plugin = AgentMemoryPlugin(cfg)
-        mock_ltm = AsyncMock()
-        mock_ltm.search_facts.return_value = [
-            {"content": "用户喜欢华为手机", "metadata": {}, "distance": 0.1},
-            {"content": "用户是铂金会员", "metadata": {}, "distance": 0.2},
+        mock_hr = AsyncMock()
+        mock_hr.search.return_value = [
+            {"content": "用户喜欢华为手机", "type": "fact",
+             "source_msg_id": "m1", "thread_id": "t1",
+             "score": 0.5, "distance": 0.1, "bm25_score": None},
+            {"content": "用户是铂金会员", "type": "fact",
+             "source_msg_id": "m2", "thread_id": "t1",
+             "score": 0.4, "distance": 0.2, "bm25_score": None},
         ]
-        plugin.ltm = mock_ltm
+        plugin._hybrid_retriever = mock_hr
 
         results = await plugin.inject_facts(1, "华为")
 
         assert results == ["用户喜欢华为手机", "用户是铂金会员"]
-        mock_ltm.search_facts.assert_awaited_once_with(1, "华为")
+        mock_hr.search.assert_awaited_once_with(1, "华为")
 
     @pytest.mark.asyncio
     async def test_inject_facts_empty_when_no_results(self):
@@ -101,21 +105,22 @@ class TestAgentMemoryPlugin:
 
         cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
         plugin = AgentMemoryPlugin(cfg)
-        mock_ltm = AsyncMock()
-        mock_ltm.search_facts.return_value = []
-        plugin.ltm = mock_ltm
+        mock_hr = AsyncMock()
+        mock_hr.search.return_value = []
+        plugin._hybrid_retriever = mock_hr
 
         results = await plugin.inject_facts(1, "不存在的查询")
 
         assert results == []
 
     @pytest.mark.asyncio
-    async def test_inject_facts_when_ltm_none(self):
-        """LTM 不可用 → 返回空列表。"""
+    async def test_inject_facts_when_retriever_none(self):
+        """HybridRetriever 和 LTM 都不可用 → 返回空列表。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
         cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
         plugin = AgentMemoryPlugin(cfg)
+        plugin._hybrid_retriever = None
         plugin.ltm = None
 
         results = await plugin.inject_facts(1, "测试")
@@ -124,18 +129,37 @@ class TestAgentMemoryPlugin:
 
     @pytest.mark.asyncio
     async def test_inject_facts_exception_returns_empty(self):
-        """search_facts 抛出异常 → 返回空列表。"""
+        """HybridRetriever 抛出异常 → 返回空列表。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
         cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
         plugin = AgentMemoryPlugin(cfg)
-        mock_ltm = AsyncMock()
-        mock_ltm.search_facts.side_effect = RuntimeError("ChromaDB error")
-        plugin.ltm = mock_ltm
+        mock_hr = AsyncMock()
+        mock_hr.search.side_effect = RuntimeError("HybridRetriever error")
+        plugin._hybrid_retriever = mock_hr
 
         results = await plugin.inject_facts(1, "测试")
 
         assert results == []
+
+    @pytest.mark.asyncio
+    async def test_inject_facts_fallback_to_ltm(self):
+        """HybridRetriever None → 降级到 LTM.search_facts。"""
+        from ecoagent.agent.memory_integration import AgentMemoryPlugin
+
+        cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
+        plugin = AgentMemoryPlugin(cfg)
+        plugin._hybrid_retriever = None
+        mock_ltm = AsyncMock()
+        mock_ltm.search_facts.return_value = [
+            {"content": "来自 LTM 的事实", "metadata": {}, "distance": 0.3},
+        ]
+        plugin.ltm = mock_ltm
+
+        results = await plugin.inject_facts(1, "降级")
+
+        assert results == ["来自 LTM 的事实"]
+        mock_ltm.search_facts.assert_awaited_once_with(1, "降级")
 
 
 # ── save_exchange / get_history ──────────────────────
@@ -268,7 +292,7 @@ class TestMemoryPluginExceptionSafety:
 
     @pytest.mark.asyncio
     async def test_all_methods_graceful_on_failure(self):
-        """所有 5 个方法在异常下均返回 None/[]/不抛异常。"""
+        """所有方法在异常下均返回 None/[]/不抛异常。"""
         from ecoagent.agent.memory_integration import AgentMemoryPlugin
 
         cfg = Config(database_url="sqlite+aiosqlite://", redis_url="")
@@ -281,8 +305,11 @@ class TestMemoryPluginExceptionSafety:
 
         mock_ltm = AsyncMock()
         mock_ltm.get_user_profile.side_effect = RuntimeError("ltm fail")
-        mock_ltm.search_facts.side_effect = RuntimeError("ltm fail")
         plugin.ltm = mock_ltm
+
+        mock_hr = AsyncMock()
+        mock_hr.search.side_effect = RuntimeError("hybrid fail")
+        plugin._hybrid_retriever = mock_hr
 
         # 全部不应传播异常
         profile = await plugin.inject_user_profile(1)
@@ -299,6 +326,6 @@ class TestMemoryPluginExceptionSafety:
 
         # 验证所有底层方法都被调用（异常已捕获）
         mock_ltm.get_user_profile.assert_awaited_once()
-        mock_ltm.search_facts.assert_awaited_once()
+        mock_hr.search.assert_awaited_once_with(1, "query")
         assert mock_stm.append.call_count >= 1
         mock_stm.get_history.assert_awaited_once()
