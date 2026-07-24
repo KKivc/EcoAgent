@@ -12,6 +12,8 @@
 | **全链路可观测** | TraceStore 记录每跳推理轨迹；Live Dissect 面板实时展开路由 / 工具调用 / 节点耗时 |
 | **多轮上下文管理** | 整合长期记忆、近期历史与任务规则构建多轮对话上下文，超 token 预算时自动压缩早期内容为结构化 JSON |
 | **组件可拔插** | LLM / Embedding / Reranker / Redis / VLM 均可独立切换，缺失时自动降级 |
+| **入库可视化** | 上传进度逐阶段展示（解析→切分→嵌入→提取），多文件并发后台入库 |
+| **内容去重** | SHA-256 内容 hash 比对 + ChromaDB 幂等写入，相同文件重复上传自动跳过 |
 
 ## 技术栈
 
@@ -130,10 +132,12 @@ Supervisor 最大 10 路由循环；Worker 15 轮 ReAct、8000 token 上限；�
 |---|---|---|
 | POST | `/api/chat` | 对话 |
 | GET | `/api/chat/history/{thread_id}` | 历史恢复 |
-| POST | `/api/kb/upload` | 文档上传 + 异步 Ingest |
-| GET | `/api/kb/documents` | 文档列表 |
+| POST | `/api/kb/upload` | 文档上传 + 异步 Ingest（多文件并发） |
+| GET | `/api/kb/documents` | 文档列表（仅显示已索引） |
 | GET | `/api/kb/search` | 知识库检索 |
-| DELETE | `/api/kb/documents/{filename}` | 删除文档 |
+| DELETE | `/api/kb/documents/{filename}` | 删除文档（含向量 + BM25 缓存） |
+| GET | `/api/kb/documents/{filename}/status` | 文档入库进度状态 |
+| GET | `/api/kb/diagnose` | KB 组件诊断（embedding/向量/图谱等） |
 | GET | `/api/trace/{thread_id}` | 推理轨迹 |
 | GET | `/api/metrics` | 统计指标 |
 

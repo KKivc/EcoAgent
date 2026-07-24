@@ -86,6 +86,14 @@ class VectorStore:
                 )
                 return 0
 
+            # 幂等：写入前删除同源旧 chunks（仅当有 embedding 时才操作集合）
+            sources = {c.source for c in chunks}
+            for source in sources:
+                try:
+                    self._get_collection().delete(where={"source": source})
+                except Exception:
+                    pass
+
             ids = [f"{c.source}::{c.chunk_index}" for c in chunks]
             metadatas = [
                 {

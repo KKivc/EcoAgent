@@ -34,23 +34,46 @@ def _get_status_store(app) -> dict[str, dict]:
     return app.state._ingest_status
 
 
+def _get_hash_store(app) -> dict[str, str]:
+    """获取文件内容 hash → filename 映射（用于去重检测）。"""
+    if not hasattr(app.state, "_file_hashes"):
+        app.state._file_hashes = {}
+    return app.state._file_hashes
+
+
 async def _background_ingest(
     app,
     filename: str,
     file_path: str,
+    file_hash: str = "",
 ) -> None:
-    """后台执行 ingest_document（asyncio.create_task 调用）。"""
+    """后台执行 ingest_document（asyncio.create_task 调用）。
+
+    Args:
+        app: FastAPI app.
+        filename: 文件名。
+        file_path: 完整路径。
+        file_hash: SHA-256 十六进制串，用于去重检测。
+    """
+    store = _get_status_store(app)
+    hash_store = _get_hash_store(app)
+
+    # 内容 hash 去重检测
+    if file_hash and file_hash in hash_store:
+        existing = hash_store[file_hash]
+        store[filename] = {
+            "status": "complete",
+            "chunk_count": 0,
+            "error": "",
+        }
+        logger.info("Skipped duplicate: %s (already ingested as %s)", filename, existing)
+        return
 
     kbrag = getattr(app.state, "kbrag", None)
     if kbrag is None:
-        _get_status_store(app)[filename] = {
-            "status": "failed",
-            "chunk_count": 0,
-            "error": "KBRAG not available",
-        }
+        store[filename] = {"status": "failed", "chunk_count": 0, "error": "KBRAG not available"}
         return
 
-    store = _get_status_store(app)
     store[filename] = {"status": "pending", "chunk_count": 0, "error": ""}
 
     def _progress(stage: str, data: dict) -> None:
@@ -63,6 +86,9 @@ async def _background_ingest(
             "chunk_count": result.get("chunk_count", 0),
             "error": "",
         }
+        # 入库成功后注册 hash
+        if file_hash:
+            hash_store[file_hash] = filename
         logger.info("Ingest complete: %s (%d chunks)", filename, result.get("chunk_count", 0))
     except Exception:
         logger.warning("Ingest failed for %s", file_path, exc_info=True)
@@ -106,10 +132,10 @@ async def upload_document(
 ) -> UploadResponse:
     """上传一个文档。
 
-    校验 → 保存 → 后台（asyncio）入库 → 立即返回。
-    多个文件同时上传时并发处理。
+    校验（含内容 hash 去重）→ 保存 → 后台入库 → 立即返回。
     """
     import asyncio
+    import hashlib
 
     # ── 校验 ──
     filename = _validate_filename(file.filename or "unknown")
@@ -122,6 +148,20 @@ async def upload_document(
     if kbrag is None:
         raise HTTPException(status_code=503, detail="Knowledge base is not initialized")
 
+    # 计算内容 hash（用于去重）
+    file_hash = hashlib.sha256(raw).hexdigest()
+    hash_store = _get_hash_store(request.app)
+
+    # 内容级别去重：相同 hash 跳过入库
+    if file_hash in hash_store:
+        existing = hash_store[file_hash]
+        logger.info("Duplicate detected: %s (same content as %s), skipping ingest", filename, existing)
+        return UploadResponse(
+            filename=filename,
+            chunk_count=0,
+            message=f"文件内容与「{existing}」相同，跳过重复入库",
+        )
+
     # ── 保存 ──
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     file_path = os.path.join(UPLOAD_DIR, filename)
@@ -129,8 +169,8 @@ async def upload_document(
         f.write(raw)
 
     # ── 启动后台入库（asyncio.create_task）──
-    asyncio.create_task(_background_ingest(request.app, filename, file_path))
-    logger.info("Started background ingest for %s", filename)
+    asyncio.create_task(_background_ingest(request.app, filename, file_path, file_hash))
+    logger.info("Started background ingest for %s (sha256=%s...)", filename, file_hash[:12])
 
     return UploadResponse(
         filename=filename,
