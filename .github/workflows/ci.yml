@@ -52,11 +52,7 @@ jobs:
           pip install uv
           uv sync --group dev
           uv pip install -e .
-      - name: Debug — check installed packages
-        run: |
-          uv run python -c "import ecoagent; print('ecoagent OK', ecoagent.__file__)"
-          uv run python -c "import ecoagent.data; print('ecoagent.data OK', ecoagent.data.__file__)"
-          uv run python -c "from ecoagent.data.models import Base; print('Base OK', Base)"
-          uv run pip list 2>/dev/null | grep -i eco
       - name: Run tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}
         run: uv run pytest --cov=ecoagent --cov-report=term --cov-fail-under=80
