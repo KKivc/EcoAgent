@@ -2,6 +2,7 @@
 
 用法：在 route handler 中通过 ``Depends(get_db)`` 等函数注入依赖。
 """
+
 from __future__ import annotations
 
 import logging
@@ -60,19 +61,26 @@ def get_memory_tool(request: Request) -> Any:
     return getattr(request.app.state, "memory_tool", None)
 
 
+def get_distiller(request: Request) -> Any:
+    """从 ``app.state`` 获取 SessionDistiller 实例（可能为 None）。
+
+    SessionDistiller 用于对话蒸馏到 L3 ChromaDB + BM25。
+    """
+    return getattr(request.app.state, "distiller", None)
+
+
 def create_tool_registry(session: AsyncSession) -> Any:
     """创建工具注册表实例，绑定当前数据库会话。
+
+    使用 ecoagent.tools.create_registry 注册所有业务工具
+    （product_search, product_detail, order_query, kb_search 等）。
 
     Args:
         session: 当前请求的数据库会话。
 
     Returns:
-        ``ToolRegistry`` 实例；若 ``ToolRegistry`` 尚未实现则返回空 ``dict``。
+        ``ToolRegistry`` 实例。
     """
-    try:
-        from ecoagent.tools.registry import ToolRegistry  # type: ignore[import-untyped]
+    from ecoagent.tools import create_registry as _build_registry
 
-        return ToolRegistry()
-    except (ImportError, TypeError):
-        logger.warning("ToolRegistry not ready yet, returning empty registry")
-        return {}
+    return _build_registry(session)

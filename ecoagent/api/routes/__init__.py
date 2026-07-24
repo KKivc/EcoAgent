@@ -1,20 +1,21 @@
 """API 路由聚合 — 所有 route module 在此注册。"""
+
 from __future__ import annotations
 
 import logging
 
 from fastapi import APIRouter
 
+from ecoagent.api.routes.chat import router as chat_router
+from ecoagent.api.routes.kb import router as kb_router
+from ecoagent.api.routes.metrics import router as metrics_router
+from ecoagent.api.routes.trace import router as trace_router
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# ── 子路由 ──
-from ecoagent.api.routes.chat import router as chat_router
-from ecoagent.api.routes.kb import router as kb_router
-from ecoagent.api.routes.trace import router as trace_router
-from ecoagent.api.routes.metrics import router as metrics_router
-
+# ── 子路由注册 ──
 router.include_router(chat_router)
 router.include_router(kb_router)
 router.include_router(trace_router)

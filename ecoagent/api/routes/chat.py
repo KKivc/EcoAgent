@@ -21,8 +21,98 @@ from ecoagent.api.deps import (
     get_trace_store,
 )
 from ecoagent.api.schemas import ChatHistoryResponse, ChatRequest, ChatResponse, MessageItem
+from ecoagent.infra.llm import LLMClient, Message as LLMMessage
+from ecoagent.infra.prompts import SUMMARIZE_PROMPT
 
 logger = logging.getLogger(__name__)
+
+# Token 预算分配（共 8000）
+_BUDGET_SYSTEM = 1500  # system prompt
+_BUDGET_TOOLS = 500  # tools 定义
+_BUDGET_SUMMARY = 1000  # 压缩后的对话状态
+_BUDGET_RECENT = 3000  # 最近对话原文
+_BUDGET_OUTPUT = 2000  # LLM 回复
+_BUDGET_HISTORY = _BUDGET_SUMMARY + _BUDGET_RECENT  # 历史可用 4000
+
+
+async def _compress_history(
+    history: list,
+    llm_client: LLMClient,
+) -> list:
+    """按 token 预算压缩对话历史为结构化 conversation state。
+
+    超过 ``_BUDGET_HISTORY``（4000）时：
+    1. 从尾部保留最近消息直到填满 ``_BUDGET_RECENT``（3000）
+    2. 更早的消息用 LLM 提取为结构化 conversation state（UserMessage）
+    """
+
+    # token 计数
+    def _count(m):
+        text = (m.content or "") if hasattr(m, "content") else ""
+        return llm_client.count_tokens(str(text))
+
+    total = sum(_count(m) for m in history)
+    if total <= _BUDGET_HISTORY:
+        return history
+
+    # 从尾部保留最近消息，直到接近 _BUDGET_RECENT
+    _keep_tokens = 0
+    _keep_idx = len(history)
+    for i in range(len(history) - 1, -1, -1):
+        _t = _count(history[i])
+        if _keep_tokens + _t > _BUDGET_RECENT:
+            break
+        _keep_tokens += _t
+        _keep_idx = i
+
+    recent = history[_keep_idx:]
+    older = history[:_keep_idx]
+    if not older:
+        return history
+
+    # 构建对话文本供 LLM 提取状态
+    lines = []
+    for m in older:
+        role = "用户" if getattr(m, "type", "") == "human" else "助手"
+        content = getattr(m, "content", "") or ""
+        lines.append(f"{role}：{content[:200]}")
+    conversation_text = "\n".join(lines)
+
+    try:
+        msg = LLMMessage(
+            role="user", content=SUMMARIZE_PROMPT.format(conversation=conversation_text)
+        )
+        resp = await llm_client.chat(messages=[msg], temperature=0.3, max_tokens=256)
+        raw = (resp.content or "").strip()
+        # 提取 JSON：去掉可能的 markdown 代码块标记
+        import re as _re
+        import json as _json
+
+        _m = _re.search(r"\{.*\}", raw, _re.DOTALL)
+        state = _json.loads(_m.group()) if _m else _json.loads(raw)
+    except Exception:
+        logger.warning("History compression failed, falling back to raw truncation")
+        return recent
+
+    if not state:
+        return recent
+
+    # 格式化为可读的 conversation state
+    parts = ["[对话状态]"]
+    if state.get("current_goal"):
+        parts.append(f"当前目标：{state['current_goal']}")
+    if state.get("decisions"):
+        parts.append("已确定：" + "；".join(state["decisions"][:3]))
+    if state.get("open_questions"):
+        parts.append("待解决：" + "；".join(state["open_questions"][:3]))
+    if state.get("constraints"):
+        parts.append("约束：" + "；".join(state["constraints"][:3]))
+    state_text = "\n".join(parts)
+
+    from langchain_core.messages import HumanMessage
+
+    return [HumanMessage(content=state_text)] + recent
+
 
 router = APIRouter(prefix="/chat")
 
@@ -34,7 +124,7 @@ _thread_locks: dict[str, asyncio.Lock] = {}
 多 uvicorn worker（--workers N）部署时各 worker 有独立字典，无法跨进程互斥。
 生产环境需改用 Redis 等外部锁。
 """
-_CHAT_TIMEOUT = 60  # graph.ainvoke 超时秒数
+_CHAT_TIMEOUT = 120  # graph.ainvoke 超时秒数
 _LOCK_ACQUIRE_TIMEOUT = 60  # 等待锁的超时秒数
 
 
@@ -72,9 +162,28 @@ async def chat_handler(
         # ── Tool registry ──
         tool_registry = create_tool_registry(db)  # type: ignore[arg-type]
 
-        # ── Init state（user profile 由 graph 内部 extract_entities 节点注入）──
+        # ── 从 L1 ShortTermMemory 加载历史对话（三层记忆架构）──
+        history_messages: list = []
+        if memory_tool is not None and thread_id:
+            try:
+                stm_history = await memory_tool.stm.get_history(thread_id, limit=20)
+                for h in stm_history:
+                    role = h.get("role", "")
+                    content = h.get("content", "")
+                    if role == "user":
+                        history_messages.append(HumanMessage(content=content))
+                    elif role in ("assistant", "ai"):
+                        history_messages.append(AIMessage(content=content))
+                # 上下文压缩：历史 token 数 > 5000 时触发 LLM 摘要压缩
+                if llm is not None:
+                    history_messages = await _compress_history(history_messages, llm)
+            except Exception:
+                logger.warning("Failed to load STM history for %s", thread_id, exc_info=True)
+
+        # ── Init state（压缩后的 L1 历史 + 当前用户消息）──
+        init_messages = history_messages + [HumanMessage(content=request.message)]
         init_state = {
-            "messages": [HumanMessage(content=request.message)],
+            "messages": init_messages,
             "times": 0,
             "routing_decision": None,
             "plan": None,

@@ -162,7 +162,9 @@ class TestSupervisorGraphE2E:
                 return WorkerResult(response=f"product: {user_input}")
 
         llm = MockLLMClient()
-        llm.set_chat_response(LLMResponse(content='{"decision": "mixed", "confidence": 0.8, "plan": ["product"]}'))
+        llm.set_chat_response(
+            LLMResponse(content='{"decision": "mixed", "confidence": 0.8, "plan": ["product"]}')
+        )
 
         registry = {"product": FakeProductAgent()}
         graph = build_supervisor_graph(llm_client=llm, worker_registry=registry)
@@ -329,7 +331,9 @@ class TestSupervisorGraphEdgeCases:
 
         llm = MockLLMClient()
         llm.set_chat_response(
-            LLMResponse(content='{"decision": "mixed", "confidence": 0.8, "plan": ["product", "order"]}')
+            LLMResponse(
+                content='{"decision": "mixed", "confidence": 0.8, "plan": ["product", "order"]}'
+            )
         )
 
         registry = {"product": GoodWorker(), "order": BadWorker()}

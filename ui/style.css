@@ -1,0 +1,144 @@
+/* ═══════════════════════════════════════════
+   EcoAgent UI — 全局自定义样式
+   仅在 Streamlit 默认样式之上叠加覆盖，不做全盘重置。
+   ═══════════════════════════════════════════ */
+
+/* ── 全局 ─────────────────────────────────── */
+
+/* 主内容区最大宽度限制，避免超宽阅读 */
+.main .block-container {
+    max-width: 900px;
+    padding-top: 1.5rem;
+    padding-bottom: 2rem;
+}
+
+/* ── 侧边栏 ────────────────────────────────── */
+
+/* 侧边栏按钮紧凑 */
+section[data-testid="stSidebar"] .stButton button {
+    text-align: left;
+    justify-content: flex-start;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    border-radius: 0.5rem;
+    transition: background 0.15s ease;
+    border: none;
+}
+
+section[data-testid="stSidebar"] .stButton button[kind="secondary"]:not(:disabled):hover {
+    background: rgba(255, 75, 75, 0.08);
+}
+
+/* ── Chat 消息 ─────────────────────────────── */
+
+/* AI 消息底部添加 4px 间距，给操作栏留空间 */
+div[data-testid="stChatMessage"][data-testid="stChatMessage"]:has(div[data-testid="chatAvatarIcon"]:has(svg[data-icon="assistant"])) {
+    /* 不影响现有样式，只是给操作栏留空间 */
+}
+
+/* ── 消息操作栏（复制按钮） ────────────────── */
+
+.message-actions {
+    display: flex;
+    gap: 0.25rem;
+    margin-top: 0.25rem;
+    opacity: 0.4;
+    transition: opacity 0.2s ease;
+}
+
+div[data-testid="stChatMessage"]:hover .message-actions {
+    opacity: 1;
+}
+
+.copy-btn {
+    background: none;
+    border: 1px solid #e0e0e0;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.75rem;
+    padding: 2px 8px;
+    color: #666;
+    transition: all 0.15s ease;
+    line-height: 1.4;
+}
+
+.copy-btn:hover {
+    background: #f5f5f5;
+    color: #333;
+    border-color: #ccc;
+}
+
+/* ── 打字动画指示器 ─────────────────────────── */
+
+.typing-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0.5rem 0;
+}
+
+.typing-indicator .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #FF4B4B;
+    animation: typing-bounce 1.4s ease-in-out infinite;
+}
+
+.typing-indicator .dot:nth-child(1) { animation-delay: 0s; }
+.typing-indicator .dot:nth-child(2) { animation-delay: 0.2s; }
+.typing-indicator .dot:nth-child(3) { animation-delay: 0.4s; }
+
+@keyframes typing-bounce {
+    0%, 60%, 100% {
+        transform: translateY(0);
+        opacity: 0.3;
+    }
+    30% {
+        transform: translateY(-6px);
+        opacity: 1;
+    }
+}
+
+/* ── 知识库 ─────────────────────────────────── */
+
+/* 状态徽章 */
+.status-badge {
+    display: inline-block;
+    padding: 0.125rem 0.5rem;
+    border-radius: 0.75rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+}
+
+/* ── 通用微交互 ────────────────────────────── */
+
+/* 按钮点击反馈 */
+.stButton button:active {
+    transform: scale(0.97);
+}
+
+/* 消息提示入场动画 */
+div[data-testid="stAlert"] {
+    animation: slide-in 0.2s ease-out;
+}
+
+@keyframes slide-in {
+    from {
+        opacity: 0;
+        transform: translateY(-8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* ── 移动端适配 ─────────────────────────────── */
+
+@media (max-width: 640px) {
+    .main .block-container {
+        padding-left: 0.5rem;
+        padding-right: 0.5rem;
+    }
+}

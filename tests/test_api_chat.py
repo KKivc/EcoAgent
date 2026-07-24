@@ -196,7 +196,9 @@ class TestChatHistory:
             },
         }
         # aget_state 抛出 AttributeError → 回退路径
-        mock_deps["mock_graph"].aget_state = AsyncMock(side_effect=AttributeError("no checkpointer"))
+        mock_deps["mock_graph"].aget_state = AsyncMock(
+            side_effect=AttributeError("no checkpointer")
+        )
 
         with TestClient(app) as client:
             resp = client.get("/api/chat/history/trace-test-1")

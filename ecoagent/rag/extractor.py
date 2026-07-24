@@ -104,11 +104,17 @@ class EntityExtractor:
 
         return cls(llm_client=create_llm_client(cfg))
 
+    # 每次 LLM 调用处理的 chunk 数量上限
+    _BATCH_SIZE: int = 5
+
     async def extract(
         self,
         chunks: list[Chunk],
     ) -> tuple[list[dict], list[dict]]:
         """Extract entities and relations from document chunks.
+
+        Chunks are processed in batches of :attr:`_BATCH_SIZE` to avoid
+        oversized prompts. Results from all batches are merged and deduplicated.
 
         Args:
             chunks: List of :class:`Chunk` objects from the Chunker.
@@ -122,33 +128,87 @@ class EntityExtractor:
         if not self._enabled or not chunks:
             return [], []
 
-        return await self._extract_impl(chunks)
+        # 全局去重组
+        seen_entities: set[tuple[str, str]] = set()
+        seen_relations: set[tuple[str, str, str, str, str]] = set()
+        all_entities: list[dict] = []
+        all_relations: list[dict] = []
 
-    async def _extract_impl(
+        for batch_start in range(0, len(chunks), self._BATCH_SIZE):
+            batch = chunks[batch_start : batch_start + self._BATCH_SIZE]
+            logger.debug(
+                "Extracting entities from chunks %d-%d (%d total)",
+                batch_start,
+                batch_start + len(batch) - 1,
+                len(chunks),
+            )
+
+            try:
+                entities, relations = await self._extract_batch(batch)
+            except Exception:
+                logger.warning(
+                    "Entity extraction failed for chunks %d-%d, skipping batch",
+                    batch_start,
+                    batch_start + len(batch) - 1,
+                    exc_info=True,
+                )
+                continue
+
+            # 全局去重合并
+            for e in entities:
+                key = (e.get("type", ""), e.get("name", ""))
+                if key not in seen_entities:
+                    seen_entities.add(key)
+                    all_entities.append(e)
+
+            for r in relations:
+                key = (
+                    r.get("subject_type", ""),
+                    r.get("subject_name", ""),
+                    r.get("type", ""),
+                    r.get("object_type", ""),
+                    r.get("object_name", ""),
+                )
+                if key not in seen_relations:
+                    seen_relations.add(key)
+                    all_relations.append(r)
+
+        logger.info(
+            "Entity extraction complete: %d entities, %d relations across %d batches",
+            len(all_entities),
+            len(all_relations),
+            (len(chunks) + self._BATCH_SIZE - 1) // self._BATCH_SIZE,
+        )
+        return all_entities, all_relations
+
+    async def _extract_batch(
         self,
         chunks: list[Chunk],
     ) -> tuple[list[dict], list[dict]]:
-        """Build prompt, call LLM, parse JSON, validate types, deduplicate."""
-        # 构建 messages
+        """Extract entities from a single batch of chunks (one LLM call)."""
         messages = [
             Message(role="system", content=EXTRACT_SYSTEM_PROMPT),
             Message(role="user", content=_build_user_message(chunks)),
         ]
 
-        try:
-            response = await self._llm_client.chat(
-                messages=messages,
-                temperature=0,
-            )
-        except Exception:
-            logger.warning("LLM call failed during entity extraction", exc_info=True)
-            return [], []
+        response = await self._llm_client.chat(
+            messages=messages,
+            temperature=0,
+        )
 
         if not response.content:
             return [], []
 
+        # 清理 LLM 返回：去掉 markdown 代码块包裹（```json ... ```）
+        raw = response.content.strip()
+        if raw.startswith("```"):
+            # 去掉开头的 ```json 或 ``` 以及结尾的 ```
+            raw = raw.split("\n", 1)[-1] if "\n" in raw else raw
+            raw = raw.rsplit("\n```", 1)[0] if "\n```" in raw else raw
+            raw = raw.strip()
+
         try:
-            data = json.loads(response.content)  # 解析 llm 返回的json
+            data = json.loads(raw)
         except json.JSONDecodeError:
             logger.warning("Failed to parse LLM response as JSON")
             return [], []
@@ -156,7 +216,7 @@ class EntityExtractor:
         entities = data.get("entities", [])
         relations = data.get("relations", [])
 
-        # 类型校验 Validate types match the schema — silent skip on mismatches
+        # 类型校验
         valid_entity_types = {e.value for e in EntityType}
         entities = [e for e in entities if e.get("type") in valid_entity_types]
 
@@ -165,32 +225,8 @@ class EntityExtractor:
             r
             for r in relations
             if r.get("type") in valid_rel_types
-            and r.get("subject_type") in valid_entity_types  # 起点实体类型
-            and r.get("object_type") in valid_entity_types  # 终点实体类型
+            and r.get("subject_type") in valid_entity_types
+            and r.get("object_type") in valid_entity_types
         ]
 
-        # 实体去重 Deduplicate entities by (type, name)
-        seen_entities: set[tuple[str, str]] = set()
-        deduped_entities: list[dict] = []
-        for e in entities:
-            key = (e.get("type", ""), e.get("name", ""))
-            if key not in seen_entities:
-                seen_entities.add(key)
-                deduped_entities.append(e)
-
-        # 关系去重 Deduplicate relations by full identity
-        seen_relations: set[tuple[str, str, str, str, str]] = set()
-        deduped_relations: list[dict] = []
-        for r in relations:
-            key = (
-                r.get("subject_type", ""),
-                r.get("subject_name", ""),
-                r.get("type", ""),
-                r.get("object_type", ""),
-                r.get("object_name", ""),
-            )
-            if key not in seen_relations:
-                seen_relations.add(key)
-                deduped_relations.append(r)
-
-        return deduped_entities, deduped_relations
+        return entities, relations

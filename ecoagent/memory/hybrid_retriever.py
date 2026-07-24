@@ -30,6 +30,7 @@ class MemoryHit(TypedDict):
         distance: ChromaDB 余弦距离（仅来自 dense 检索时有效）。
         bm25_score: BM25 原始分数（仅来自 BM25 检索时有效）。
     """
+
     content: str
     type: str
     source_msg_id: str
@@ -89,8 +90,8 @@ class HybridRetriever:
         # Step 1: ChromaDB 密集向量检索（带 user_id 筛选）
         dense_hits = await self._search_dense(user_id, query, top_k)
 
-        # Step 2: BM25 全文检索
-        bm25_hits = await self._search_bm25(query, top_k)
+        # Step 2: BM25 全文检索（按 user_id 过滤）
+        bm25_hits = await self._search_bm25(user_id, query, top_k)
 
         # Step 3: RRF 融合
         return self._rrf_fuse(dense_hits, bm25_hits, top_k)
@@ -187,25 +188,28 @@ class HybridRetriever:
         hits: list[MemoryHit] = []
         for i, doc in enumerate(documents):
             md = metadatas[i] if metadatas and i < len(metadatas) else {}
-            hits.append({
-                "content": doc,
-                "type": md.get("type", "fact"),
-                "source_msg_id": md.get("source_msg_id", ""),
-                "thread_id": md.get("thread_id", ""),
-                "score": 0.0,  # Slice 4: RRF
-                "distance": distances[i] if distances and i < len(distances) else None,
-                "bm25_score": None,
-            })
+            hits.append(
+                {
+                    "content": doc,
+                    "type": md.get("type", "fact"),
+                    "source_msg_id": md.get("source_msg_id", ""),
+                    "thread_id": md.get("thread_id", ""),
+                    "score": 0.0,  # Slice 4: RRF
+                    "distance": distances[i] if distances and i < len(distances) else None,
+                    "bm25_score": None,
+                }
+            )
         return hits
 
     async def _search_bm25(
         self,
+        user_id: int,
         query: str,
         top_k: int,
     ) -> list[MemoryHit]:
-        """BM25 全文检索。"""
+        """BM25 全文检索（按 user_id 过滤，确保多用户数据隔离）。"""
         try:
-            raw = await self._bm25_index.search(query, top_k=top_k)
+            raw = await self._bm25_index.search(query, top_k=top_k, user_id=user_id)
         except Exception:
             logger.warning("HybridRetriever: BM25 search failed", exc_info=True)
             return []

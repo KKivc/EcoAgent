@@ -93,3 +93,14 @@ class SearchResponse(BaseModel):
     query: str
     results: list[SearchResultItem]
     total: int
+
+
+class IngestStatusResponse(BaseModel):
+    """文档入库进度状态。"""
+
+    filename: str
+    status: str = (
+        "unknown"  # pending / parsing / chunking / embedding / extracting / complete / failed
+    )
+    chunk_count: int = 0
+    error: str = ""

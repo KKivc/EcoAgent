@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 import os
 from typing import Any
 
@@ -70,11 +71,18 @@ class KBRAG:
             retriever=Retriever.from_config(),
         )
 
-    async def ingest_document(self, file_path: str) -> dict:
+    async def ingest_document(
+        self,
+        file_path: str,
+        progress_callback: Callable[[str, dict[str, Any]], None] | None = None,
+    ) -> dict:
         """解析并入库一个文档。
 
         Args:
             file_path: 文档路径。
+            progress_callback: 可选进度回调，在每个阶段被调用，
+                参数 ``(stage, data)``。阶段名称：
+                ``parsing``／``chunking``／``embedding``／``extracting``／``complete``／``failed``。
 
         Returns:
             ``{"filename": str, "chunk_count": int,
@@ -88,25 +96,59 @@ class KBRAG:
 
         source = os.path.basename(file_path)
 
+        def _cb(stage: str, **kw: Any) -> None:
+            if progress_callback is not None:
+                try:
+                    progress_callback(stage, kw)
+                except Exception:
+                    pass
+
         # Step 1: Parse (sync I/O)
+        _cb("parsing")
         try:
             parse_result = await asyncio.to_thread(self.converter.parse, file_path)
         except Exception:
             logger.warning("Document parsing failed for %s", file_path, exc_info=True)
+            _cb("failed", error="Document parsing failed")
             return {"filename": source, "chunk_count": 0, "entity_count": 0, "relation_count": 0}
 
         # Step 2: Chunk (sync)
+        _cb("chunking")
         try:
             chunks = await asyncio.to_thread(self.chunker.chunk, parse_result, source)
         except Exception:
             logger.warning("Chunking failed for %s", file_path, exc_info=True)
+            _cb("failed", error="Chunking failed")
             return {"filename": source, "chunk_count": 0, "entity_count": 0, "relation_count": 0}
 
-        # Step 3: Embed + Store (sync ChromaDB I/O)
-        try:
-            count = await asyncio.to_thread(self.vector_store.add_documents, chunks)
-        except Exception:
-            logger.warning("Vector store insertion failed for %s", file_path, exc_info=True)
+        # Step 3 & 4: Embed + Entity extraction (并行执行)
+        _cb("embedding", chunk_count=len(chunks))
+        _cb("extracting")
+
+        async def _parallel_embed() -> int:
+            try:
+                return await asyncio.to_thread(self.vector_store.add_documents, chunks)
+            except Exception:
+                logger.warning("Vector store insertion failed", exc_info=True)
+                return 0
+
+        async def _parallel_extract() -> tuple[list[dict], list[dict]]:
+            if self.extractor is None or not getattr(self.extractor, "_enabled", False):
+                return [], []
+            try:
+                return await self.extractor.extract(chunks)
+            except Exception:
+                logger.warning("Entity extraction failed", exc_info=True)
+                return [], []
+
+        embed_task = asyncio.create_task(_parallel_embed())
+        extract_task = asyncio.create_task(_parallel_extract())
+
+        count, (entities, relations) = await asyncio.gather(embed_task, extract_task)
+
+        # 如果嵌入失败，直接返回
+        if count == 0 and not entities:
+            _cb("failed", error="Embedding and extraction both failed")
             return {
                 "filename": source,
                 "chunk_count": len(chunks),
@@ -114,61 +156,44 @@ class KBRAG:
                 "relation_count": 0,
             }
 
-        # Step 4: Entity extraction (async LLM call) + graph store
-        entity_count = 0
-        relation_count = 0
+        # 写入实体/关系到图存储
+        entity_count = len(entities)
+        relation_count = len(relations)
+        if entities and self.graph_store is not None:
+            ghost = self.graph_store
+            for ent in entities:
+                try:
+                    await asyncio.to_thread(
+                        ghost.upsert_entity,
+                        entity_type=ent["type"],
+                        name=ent["name"],
+                        properties=ent.get("properties"),
+                    )
+                except Exception:
+                    logger.warning("Failed to upsert entity %s/%s", ent["type"], ent["name"])
+            for rel in relations:
+                try:
+                    await asyncio.to_thread(
+                        ghost.upsert_relation,
+                        subject_type=rel["subject_type"],
+                        subject_name=rel["subject_name"],
+                        relation_type=rel["type"],
+                        object_type=rel["object_type"],
+                        object_name=rel["object_name"],
+                        properties=rel.get("properties"),
+                    )
+                except Exception:
+                    logger.warning(
+                        "Failed to upsert relation %s->%s",
+                        rel.get("subject_name", "?"),
+                        rel.get("object_name", "?"),
+                    )
 
-        if self.extractor is not None and getattr(self.extractor, "_enabled", False):
-            try:
-                import inspect
-
-                result = self.extractor.extract(chunks)
-                if inspect.iscoroutine(result):
-                    entities, relations = await result
-                else:
-                    entities, relations = result
-            except Exception:
-                logger.warning("Entity extraction failed during ingest", exc_info=True)
-                entities, relations = [], []
-
-            # Write entities/relations to graph store (sync I/O)
-            if self.graph_store is not None:
-                ghost = self.graph_store
-                for ent in entities:
-                    try:
-                        await asyncio.to_thread(
-                            ghost.upsert_entity,
-                            entity_type=ent["type"],
-                            name=ent["name"],
-                            properties=ent.get("properties"),
-                        )
-                    except Exception:
-                        logger.warning("Failed to upsert entity %s/%s", ent["type"], ent["name"])
-
-                for rel in relations:
-                    try:
-                        await asyncio.to_thread(
-                            ghost.upsert_relation,
-                            subject_type=rel["subject_type"],
-                            subject_name=rel["subject_name"],
-                            relation_type=rel["type"],
-                            object_type=rel["object_type"],
-                            object_name=rel["object_name"],
-                            properties=rel.get("properties"),
-                        )
-                    except Exception:
-                        logger.warning(
-                            "Failed to upsert relation %s->%s",
-                            rel.get("subject_name", "?"),
-                            rel.get("object_name", "?"),
-                        )
-
-            entity_count = len(entities)
-            relation_count = len(relations)
-
-        # Step 5: Invalidate retriever BM25 cache (sync)
+        # Step 5: Invalidate retriever BM25 cache
         if self.retriever is not None:
             await asyncio.to_thread(self.retriever.invalidate_cache)
+
+        _cb("complete", chunk_count=count, entity_count=entity_count)
 
         logger.info(
             "Ingested %s: %d chunks (%d stored), %d entities, %d relations",

@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -20,12 +19,14 @@ from ecoagent.memory.hybrid_retriever import HybridRetriever, MemoryHit
 def mock_chroma():
     """Mock ChromaDB Collection — 仅 mock query() 方法。"""
     collection = MagicMock()
-    collection.query = MagicMock(return_value={
-        "documents": [[]],
-        "metadatas": [[]],
-        "distances": [[]],
-        "ids": [[]],
-    })
+    collection.query = MagicMock(
+        return_value={
+            "documents": [[]],
+            "metadatas": [[]],
+            "distances": [[]],
+            "ids": [[]],
+        }
+    )
     return collection
 
 
@@ -55,7 +56,9 @@ class TestHybridRetrieverInit:
 
     def test_create_custom_weights(self, mock_chroma, mock_bm25):
         """自定义权重。"""
-        hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25, weights=(0.7, 0.3))
+        hr = HybridRetriever(
+            chroma_collection=mock_chroma, bm25_index=mock_bm25, weights=(0.7, 0.3)
+        )
         assert hr._w_dense == 0.7
         assert hr._w_bm25 == 0.3
 
@@ -63,6 +66,7 @@ class TestHybridRetrieverInit:
         """search() 返回 list[MemoryHit]（空结果时为空列表）。"""
         hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
         import asyncio
+
         result = asyncio.run(hr.search(user_id=1, query="测试", top_k=5))
         assert isinstance(result, list)
         assert len(result) == 0
@@ -123,10 +127,12 @@ class TestChromaSearch:
         """ChromaDB 返回结果 → 正确映射到 MemoryHit。"""
         mock_chroma.query.return_value = {
             "documents": [["华为手机很好用", "苹果价格偏高"]],
-            "metadatas": [[
-                {"type": "fact", "source_msg_id": "m1", "thread_id": "t1"},
-                {"type": "preference", "source_msg_id": "m2", "thread_id": "t1"},
-            ]],
+            "metadatas": [
+                [
+                    {"type": "fact", "source_msg_id": "m1", "thread_id": "t1"},
+                    {"type": "preference", "source_msg_id": "m2", "thread_id": "t1"},
+                ]
+            ],
             "distances": [[0.15, 0.32]],
             "ids": [["id1", "id2"]],
         }
@@ -184,13 +190,30 @@ class TestBM25Search:
         """BM25 返回结果 → 正确映射到 MemoryHit。"""
         # ChromaDB 无结果
         mock_chroma.query.return_value = {
-            "documents": [[]], "metadatas": [[]], "distances": [[]], "ids": [[]],
+            "documents": [[]],
+            "metadatas": [[]],
+            "distances": [[]],
+            "ids": [[]],
         }
         mock_bm25.search.return_value = [
-            {"doc_id": "b1", "content": "华为手机评测", "source_msg_id": "m3",
-             "thread_id": "t2", "type": "fact", "timestamp": "1", "score": 2.5},
-            {"doc_id": "b2", "content": "苹果价格", "source_msg_id": "m4",
-             "thread_id": "t2", "type": "preference", "timestamp": "2", "score": 1.8},
+            {
+                "doc_id": "b1",
+                "content": "华为手机评测",
+                "source_msg_id": "m3",
+                "thread_id": "t2",
+                "type": "fact",
+                "timestamp": "1",
+                "score": 2.5,
+            },
+            {
+                "doc_id": "b2",
+                "content": "苹果价格",
+                "source_msg_id": "m4",
+                "thread_id": "t2",
+                "type": "preference",
+                "timestamp": "2",
+                "score": 1.8,
+            },
         ]
 
         hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
@@ -230,12 +253,15 @@ class TestBM25Search:
     async def test_bm25_search_called_with_query(self, mock_chroma, mock_bm25):
         """BM25 search 调用传入正确的 query 和 top_k。"""
         mock_chroma.query.return_value = {
-            "documents": [[]], "metadatas": [[]], "distances": [[]], "ids": [[]],
+            "documents": [[]],
+            "metadatas": [[]],
+            "distances": [[]],
+            "ids": [[]],
         }
         hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
         await hr.search(user_id=1, query="华为手机", top_k=3)
 
-        mock_bm25.search.assert_called_once_with("华为手机", top_k=3)
+        mock_bm25.search.assert_called_once_with("华为手机", top_k=3, user_id=1)
 
     @pytest.mark.asyncio
     async def test_bm25_failure_does_not_block_dense(self, mock_chroma, mock_bm25):
@@ -285,9 +311,15 @@ class TestRRFFusion:
             chroma_mds=[{"type": "fact", "source_msg_id": "m1", "thread_id": "t1"}],
             chroma_dists=[0.15],
             bm25_results=[
-                {"doc_id": "b1", "content": "华为手机很好用",
-                 "source_msg_id": "m1", "thread_id": "t1",
-                 "type": "fact", "timestamp": "1", "score": 2.5},
+                {
+                    "doc_id": "b1",
+                    "content": "华为手机很好用",
+                    "source_msg_id": "m1",
+                    "thread_id": "t1",
+                    "type": "fact",
+                    "timestamp": "1",
+                    "score": 2.5,
+                },
             ],
         )
 
@@ -313,13 +345,19 @@ class TestRRFFusion:
             mock_bm25,
             chroma_docs=["A", "B", "C"],
             chroma_mds=[
-                {"type": "fact", "source_msg_id": f"m{i}", "thread_id": "t1"}
-                for i in range(3)
+                {"type": "fact", "source_msg_id": f"m{i}", "thread_id": "t1"} for i in range(3)
             ],
             chroma_dists=[0.1, 0.2, 0.3],
             bm25_results=[
-                {"doc_id": f"b{i}", "content": c, "source_msg_id": f"m{i}",
-                 "thread_id": "t1", "type": "fact", "timestamp": "1", "score": 1.0}
+                {
+                    "doc_id": f"b{i}",
+                    "content": c,
+                    "source_msg_id": f"m{i}",
+                    "thread_id": "t1",
+                    "type": "fact",
+                    "timestamp": "1",
+                    "score": 1.0,
+                }
                 for i, c in enumerate(["D", "E"])
             ],
         )
@@ -363,13 +401,19 @@ class TestRRFFusion:
             mock_bm25,
             chroma_docs=["华为手机", "苹果手机", "小米手机"],
             chroma_mds=[
-                {"type": "fact", "source_msg_id": f"m{i}", "thread_id": "t1"}
-                for i in range(3)
+                {"type": "fact", "source_msg_id": f"m{i}", "thread_id": "t1"} for i in range(3)
             ],
             chroma_dists=[0.1, 0.2, 0.3],
             bm25_results=[
-                {"doc_id": "b1", "content": "华为手机", "source_msg_id": "m0",
-                 "thread_id": "t1", "type": "fact", "timestamp": "1", "score": 3.0},
+                {
+                    "doc_id": "b1",
+                    "content": "华为手机",
+                    "source_msg_id": "m0",
+                    "thread_id": "t1",
+                    "type": "fact",
+                    "timestamp": "1",
+                    "score": 3.0,
+                },
             ],
         )
 
@@ -400,14 +444,22 @@ class TestRRFFusion:
             ],
             chroma_dists=[0.4, 0.05],  # "BM25匹配好" 距离大（不相关）, "Chroma匹配好" 距离小
             bm25_results=[
-                {"doc_id": "b1", "content": "BM25匹配好", "source_msg_id": "m1",
-                 "thread_id": "t1", "type": "fact", "timestamp": "1", "score": 5.0},
+                {
+                    "doc_id": "b1",
+                    "content": "BM25匹配好",
+                    "source_msg_id": "m1",
+                    "thread_id": "t1",
+                    "type": "fact",
+                    "timestamp": "1",
+                    "score": 5.0,
+                },
             ],
         )
 
         # BM25 权重提升 → BM25 匹配的结果排第一
         hr = HybridRetriever(
-            chroma_collection=mock_chroma, bm25_index=mock_bm25,
+            chroma_collection=mock_chroma,
+            bm25_index=mock_bm25,
             weights=(0.3, 0.7),
         )
         results = await hr.search(user_id=1, query="BM25", top_k=5)
@@ -427,8 +479,15 @@ class TestDegradation:
         """ChromaDB 异常 → BM25 结果仍然返回。"""
         mock_chroma.query.side_effect = ValueError("ChromaDB unavailable")
         mock_bm25.search.return_value = [
-            {"doc_id": "b1", "content": "来自 BM25 的结果", "source_msg_id": "m3",
-             "thread_id": "t1", "type": "fact", "timestamp": "1", "score": 2.0},
+            {
+                "doc_id": "b1",
+                "content": "来自 BM25 的结果",
+                "source_msg_id": "m3",
+                "thread_id": "t1",
+                "type": "fact",
+                "timestamp": "1",
+                "score": 2.0,
+            },
         ]
 
         hr = HybridRetriever(chroma_collection=mock_chroma, bm25_index=mock_bm25)
@@ -453,7 +512,10 @@ class TestDegradation:
     async def test_both_no_results_returns_empty(self, mock_chroma, mock_bm25):
         """两个检索器都无匹配 → 返回空列表。"""
         mock_chroma.query.return_value = {
-            "documents": [[]], "metadatas": [[]], "distances": [[]], "ids": [[]],
+            "documents": [[]],
+            "metadatas": [[]],
+            "distances": [[]],
+            "ids": [[]],
         }
         mock_bm25.search.return_value = []
 

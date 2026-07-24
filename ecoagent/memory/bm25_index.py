@@ -30,6 +30,7 @@ USING fts5(
     thread_id UNINDEXED,
     type UNINDEXED,
     timestamp UNINDEXED,
+    user_id UNINDEXED,
     tokenize='unicode61'
 );
 """
@@ -81,8 +82,8 @@ class BM25Index:
         try:
             for doc in docs:
                 await conn.execute(
-                    "INSERT INTO memory_fts (doc_id, content, source_msg_id, thread_id, type, timestamp) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO memory_fts (doc_id, content, source_msg_id, thread_id, type, timestamp, user_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (
                         doc.get("doc_id", ""),
                         doc.get("content", ""),
@@ -90,6 +91,7 @@ class BM25Index:
                         doc.get("thread_id", ""),
                         doc.get("type", ""),
                         doc.get("timestamp", ""),
+                        doc.get("user_id", ""),
                     ),
                 )
             await conn.commit()
@@ -97,15 +99,21 @@ class BM25Index:
             logger.warning("BM25Index.add_documents failed", exc_info=True)
             raise
 
-    async def search(self, query: str, top_k: int = 5) -> list[dict[str, Any]]:
+    async def search(
+        self,
+        query: str,
+        top_k: int = 5,
+        user_id: int | None = None,
+    ) -> list[dict[str, Any]]:
         """BM25 全文检索。
 
         Args:
             query: 查询文本（空字符串返回空列表）。
             top_k: 返回结果数量上限。
+            user_id: 可选用户 ID。传入则按 user_id 过滤（用于多用户隔离）。
 
         Returns:
-            按 BM25 分数降序排列的文档字典列表，包含 ``score`` 字段。
+            按 BM25 分数降序排列的文档字典列表，包含 ``score`` 和 ``user_id`` 字段。
             空索引或空查询返回 ``[]``。
         """
         if not query or not query.strip():
@@ -114,17 +122,24 @@ class BM25Index:
         conn = await self._ensure_connection()
         results = []
 
+        # 构建 user_id 过滤子句
+        user_clause = ""
+        user_params: list[str | int] = []
+        if user_id is not None:
+            user_clause = "AND user_id = ?"
+            user_params.append(str(user_id))
+
         # 策略 1: FTS5 MATCH（适用于英文、数字、空格分割的文本）
         try:
             cursor = await conn.execute(
-                "SELECT doc_id, content, source_msg_id, thread_id, type, timestamp, rank "
-                "FROM memory_fts WHERE content MATCH ? "
-                "ORDER BY rank LIMIT ?",
-                (query, top_k),
+                f"SELECT doc_id, content, source_msg_id, thread_id, type, timestamp, user_id, rank "
+                f"FROM memory_fts WHERE content MATCH ? {user_clause} "
+                f"ORDER BY rank LIMIT ?",
+                [query, *user_params, top_k],
             )
             rows = await cursor.fetchall()
             for row in rows:
-                rank_val = row[6] if row[6] is not None else 0.0
+                rank_val = row[7] if row[7] is not None else 0.0
                 score = -rank_val if rank_val < 0 else 0.0
                 results.append(
                     {
@@ -134,21 +149,25 @@ class BM25Index:
                         "thread_id": row[3],
                         "type": row[4],
                         "timestamp": row[5],
+                        "user_id": row[6],
                         "score": round(score, 4),
                     }
                 )
         except aiosqlite.OperationalError:
-            logger.warning("BM25Index.search FTS5 MATCH failed for query '%s' — falling back to LIKE", query[:50])
+            logger.warning(
+                "BM25Index.search FTS5 MATCH failed for query '%s' — falling back to LIKE",
+                query[:50],
+            )
 
         # 策略 2: 如果 MATCH 无结果，降级为 LIKE 子串匹配（支持中文等 CJK 文本）
         if not results:
             try:
                 like_pattern = f"%{query}%"
                 cursor = await conn.execute(
-                    "SELECT doc_id, content, source_msg_id, thread_id, type, timestamp "
-                    "FROM memory_fts WHERE content LIKE ? "
-                    "LIMIT ?",
-                    (like_pattern, top_k),
+                    f"SELECT doc_id, content, source_msg_id, thread_id, type, timestamp, user_id "
+                    f"FROM memory_fts WHERE content LIKE ? {user_clause} "
+                    f"LIMIT ?",
+                    [like_pattern, *user_params, top_k],
                 )
                 rows = await cursor.fetchall()
                 for row in rows:
@@ -160,6 +179,7 @@ class BM25Index:
                             "thread_id": row[3],
                             "type": row[4],
                             "timestamp": row[5],
+                            "user_id": row[6],
                             "score": 0.5,  # LIKE 无 BM25 分数，给固定值
                         }
                     )

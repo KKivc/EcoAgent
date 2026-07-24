@@ -402,7 +402,7 @@ class TestSlidingWindow:
 
     @pytest.mark.asyncio
     async def test_extract_splits_into_windows(self, mock_llm_client):
-        """30 个 chunk 一次调用 LLM（当前无分批逻辑）"""
+        """30 个 chunk → 分 6 批（每批 5 个）调用 LLM"""
         chunks = [FakeChunk(f"content {i}", "test.md", i) for i in range(30)]
 
         extractor = EntityExtractor(llm_client=mock_llm_client)
@@ -412,11 +412,11 @@ class TestSlidingWindow:
 
         await extractor.extract(chunks)
 
-        assert mock_llm_client.chat.call_count == 1
+        assert mock_llm_client.chat.call_count == 6
 
     @pytest.mark.asyncio
     async def test_small_batch_no_window_overhead(self, mock_llm_client):
-        """10 个 chunk 一次调用 LLM"""
+        """10 个 chunk → 分 2 批（每批 5 个）调用 LLM"""
         chunks = [FakeChunk(f"content {i}", "test.md", i) for i in range(10)]
 
         extractor = EntityExtractor(llm_client=mock_llm_client)
@@ -426,7 +426,7 @@ class TestSlidingWindow:
 
         await extractor.extract(chunks)
 
-        assert mock_llm_client.chat.call_count == 1
+        assert mock_llm_client.chat.call_count == 2
 
     @pytest.mark.asyncio
     async def test_single_call_dedup(self, mock_llm_client):

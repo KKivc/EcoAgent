@@ -131,6 +131,18 @@ class ApiClient:
             logger.warning("list_documents() failed", exc_info=True)
             return []
 
+    # ── KB: Status ──────────────────────────────────────
+
+    async def get_document_status(self, filename: str) -> dict[str, Any] | None:
+        """查询文档入库进度。"""
+        try:
+            resp = await self._async_client.get(f"/kb/documents/{filename}/status")
+            resp.raise_for_status()
+            return resp.json()
+        except Exception:
+            logger.warning("get_document_status() failed", exc_info=True)
+            return None
+
     # ── KB: Delete ───────────────────────────────────────
 
     async def delete_document(self, filename: str) -> bool:

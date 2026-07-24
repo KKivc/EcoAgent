@@ -14,8 +14,6 @@ from unittest.mock import AsyncMock
 import pytest
 from langchain_core.messages import HumanMessage
 
-from ecoagent.agent.state import SupervisorState
-
 
 class TestMemoryToolInGraph:
     """MemoryTool 在 graph 中的集成行为。"""
@@ -27,9 +25,7 @@ class TestMemoryToolInGraph:
 
         # 创建一个 Mock MemoryTool
         memory_tool = AsyncMock()
-        memory_tool.get_user_profile = AsyncMock(
-            return_value="用户信息：张三，等级：gold"
-        )
+        memory_tool.get_user_profile = AsyncMock(return_value="用户信息：张三，等级：gold")
         memory_tool.recall = AsyncMock(
             return_value=[
                 {
@@ -55,7 +51,6 @@ class TestMemoryToolInGraph:
                 "worker_results": {},
                 "current_phase": "routing",
                 "_final_response": "",
-                "_memory_tool_results": [],
                 "working_memory": {
                     "intent": {},
                     "entities": {},
@@ -107,7 +102,6 @@ class TestMemoryToolInGraph:
                 "worker_results": {},
                 "current_phase": "routing",
                 "_final_response": "",
-                "_memory_tool_results": [],
                 "working_memory": {
                     "intent": {},
                     "entities": {},
@@ -144,7 +138,6 @@ class TestMemoryToolInGraph:
                 "worker_results": {},
                 "current_phase": "routing",
                 "_final_response": "",
-                "_memory_tool_results": [],
                 "working_memory": {
                     "intent": {},
                     "entities": {},
@@ -188,15 +181,11 @@ class TestMemoryToolInGraph:
             def available_tools(self) -> list[str]:
                 return []
 
-            async def process(
-                self, user_input: str, context: WorkerContext
-            ) -> WorkerResult:
+            async def process(self, user_input: str, context: WorkerContext) -> WorkerResult:
                 return WorkerResult(response=f"结果：{user_input}")
 
         llm = MockLLMClient()
-        llm.set_chat_response(
-            LLMResponse(content='{"decision": "product", "confidence": 0.95}')
-        )
+        llm.set_chat_response(LLMResponse(content='{"decision": "product", "confidence": 0.95}'))
 
         graph = build_supervisor_graph(
             llm_client=llm,
@@ -211,7 +200,6 @@ class TestMemoryToolInGraph:
                 "worker_results": {},
                 "current_phase": "routing",
                 "_final_response": "",
-                "_memory_tool_results": [],
                 "working_memory": {
                     "intent": {},
                     "entities": {},

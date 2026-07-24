@@ -36,7 +36,6 @@ def _ingest(kb: KBRAG, path: str) -> dict:
     return asyncio.run(kb.ingest_document(path))
 
 
-
 class _FakeEmbeddingService:
     """Deterministic fake embedding for testing (4-dim vectors)."""
 
@@ -253,7 +252,7 @@ class TestGracefulDegradation:
     """EmbeddingService disabled / empty file / graceful skip"""
 
     def test_ingest_skip_when_embedding_disabled(self):
-        """Embedding disabled 时 ingest 正常返回，chunk_count 为 0"""
+        """Embedding disabled 时 ingest 仍解析和切分，但向量存储跳过，chunk_count 反映总块数"""
         client = chromadb.EphemeralClient()
         store = _make_vector_store(enabled=False, client=client)
         kb = KBRAG(
@@ -266,7 +265,8 @@ class TestGracefulDegradation:
 
         assert isinstance(result, dict)
         assert result["filename"] == "sample.md"
-        assert result["chunk_count"] == 0
+        # 嵌入禁用时，解析/切分完成返回 chunks 数（而非 0）
+        assert result["chunk_count"] == 4
 
     def test_ingest_skip_does_not_write_chromadb(self):
         """Embedding disabled 时不写 ChromaDB"""
@@ -408,6 +408,8 @@ class TestIngestWithGraph:
     @pytest.fixture
     def mock_extractor(self):
         """Return a mock EntityExtractor that returns sample entities/relations."""
+        from unittest.mock import AsyncMock
+
         m = MagicMock()
         m._enabled = True
         entities = [
@@ -423,7 +425,7 @@ class TestIngestWithGraph:
                 "object_name": "手机",
             }
         ]
-        m.extract.return_value = (entities, relations)
+        m.extract = AsyncMock(return_value=(entities, relations))
         return m
 
     @pytest.fixture

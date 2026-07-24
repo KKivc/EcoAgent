@@ -83,6 +83,7 @@ class TestPromptManager:
             "vlm",
             "extract_system",
             "distill",
+            "summarize",
         }
 
     def test_all_prompts_all_non_empty(self):

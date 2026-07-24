@@ -152,6 +152,7 @@ class MemoryTool(BaseTool):
         thread_id: str,
         query: str,
         top_k: int = 3,
+        user_id: int = 1,
     ) -> list[MemoryHit]:
         """从 L3（长期记忆）检索相关记忆，返回 MemoryHit 列表。
 
@@ -159,6 +160,7 @@ class MemoryTool(BaseTool):
             thread_id: 会话 ID（用于上下文）。
             query: 查询文本。
             top_k: 返回结果数量上限。
+            user_id: 用户 ID，默认 1。由外部通过 config 传入。
 
         Returns:
             MemoryHit 列表，检索器不可用或异常时返回空列表。
@@ -166,8 +168,7 @@ class MemoryTool(BaseTool):
         if self.hybrid_retriever is None:
             return []
         try:
-            # user_id=1 为默认用户，后续可改为从配置读取
-            return await self.hybrid_retriever.search(1, query, top_k)
+            return await self.hybrid_retriever.search(user_id, query, top_k)
         except Exception:
             logger.warning("recall failed", exc_info=True)
             return []

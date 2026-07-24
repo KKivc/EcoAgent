@@ -162,7 +162,7 @@ def _merge_working_memory(
         if k == "reasoning_trail" and isinstance(v, list):
             merged.setdefault(k, [])
             merged[k].extend(v)  # type: ignore[union-attr]
-        elif k in ("intent", "execution", "entities") and isinstance(v, dict):
+        elif k in ("intent", "execution", "entities", "_node_timing") and isinstance(v, dict):
             merged.setdefault(k, {})
             merged[k].update(v)  # type: ignore[typeddict-item]
         elif k == "_node_timing" and isinstance(v, dict):

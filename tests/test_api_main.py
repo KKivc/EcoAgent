@@ -2,6 +2,7 @@
 
 Tests FastAPI app creation, CORS headers, and health endpoint.
 """
+
 from __future__ import annotations
 
 from fastapi import FastAPI

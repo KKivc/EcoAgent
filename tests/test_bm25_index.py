@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 
 import pytest
 import pytest_asyncio
@@ -30,8 +29,22 @@ class TestBM25Index:
     async def test_add_and_search(self, bm25):
         """添加文档后可以搜索到。"""
         docs = [
-            {"doc_id": "1", "content": "华为手机 mate60 评测", "source_msg_id": "mid_1", "thread_id": "t1", "type": "fact", "timestamp": "2025-01-01"},
-            {"doc_id": "2", "content": "苹果 iPhone15 价格", "source_msg_id": "mid_2", "thread_id": "t1", "type": "preference", "timestamp": "2025-01-02"},
+            {
+                "doc_id": "1",
+                "content": "华为手机 mate60 评测",
+                "source_msg_id": "mid_1",
+                "thread_id": "t1",
+                "type": "fact",
+                "timestamp": "2025-01-01",
+            },
+            {
+                "doc_id": "2",
+                "content": "苹果 iPhone15 价格",
+                "source_msg_id": "mid_2",
+                "thread_id": "t1",
+                "type": "preference",
+                "timestamp": "2025-01-02",
+            },
         ]
         await bm25.add_documents(docs)
 
@@ -50,7 +63,14 @@ class TestBM25Index:
     async def test_search_top_k(self, bm25):
         """top_k 参数限制返回结果数。"""
         docs = [
-            {"doc_id": str(i), "content": f"测试文档 {i}", "source_msg_id": f"mid_{i}", "thread_id": "t1", "type": "fact", "timestamp": "2025-01-01"}
+            {
+                "doc_id": str(i),
+                "content": f"测试文档 {i}",
+                "source_msg_id": f"mid_{i}",
+                "thread_id": "t1",
+                "type": "fact",
+                "timestamp": "2025-01-01",
+            }
             for i in range(10)
         ]
         await bm25.add_documents(docs)
@@ -62,7 +82,14 @@ class TestBM25Index:
     async def test_search_result_fields(self, bm25):
         """搜索结果包含所有必要字段。"""
         docs = [
-            {"doc_id": "f1", "content": "用户喜欢红色手机", "source_msg_id": "msg_abc", "thread_id": "t1", "type": "preference", "timestamp": "2025-02-01"},
+            {
+                "doc_id": "f1",
+                "content": "用户喜欢红色手机",
+                "source_msg_id": "msg_abc",
+                "thread_id": "t1",
+                "type": "preference",
+                "timestamp": "2025-02-01",
+            },
         ]
         await bm25.add_documents(docs)
 
@@ -81,12 +108,30 @@ class TestBM25Index:
     @pytest.mark.asyncio
     async def test_multiple_adds_accumulate(self, bm25):
         """多次 add_documents 追加而非覆盖。"""
-        await bm25.add_documents([
-            {"doc_id": "a", "content": "第一条", "source_msg_id": "m1", "thread_id": "t1", "type": "fact", "timestamp": "1"},
-        ])
-        await bm25.add_documents([
-            {"doc_id": "b", "content": "第二条", "source_msg_id": "m2", "thread_id": "t1", "type": "fact", "timestamp": "2"},
-        ])
+        await bm25.add_documents(
+            [
+                {
+                    "doc_id": "a",
+                    "content": "第一条",
+                    "source_msg_id": "m1",
+                    "thread_id": "t1",
+                    "type": "fact",
+                    "timestamp": "1",
+                },
+            ]
+        )
+        await bm25.add_documents(
+            [
+                {
+                    "doc_id": "b",
+                    "content": "第二条",
+                    "source_msg_id": "m2",
+                    "thread_id": "t1",
+                    "type": "fact",
+                    "timestamp": "2",
+                },
+            ]
+        )
 
         results = await bm25.search("第", top_k=5)
         assert len(results) == 2
@@ -94,9 +139,18 @@ class TestBM25Index:
     @pytest.mark.asyncio
     async def test_search_query_empty_returns_empty(self, bm25):
         """空查询字符串返回空列表。"""
-        await bm25.add_documents([
-            {"doc_id": "x", "content": "测试内容", "source_msg_id": "m1", "thread_id": "t1", "type": "fact", "timestamp": "1"},
-        ])
+        await bm25.add_documents(
+            [
+                {
+                    "doc_id": "x",
+                    "content": "测试内容",
+                    "source_msg_id": "m1",
+                    "thread_id": "t1",
+                    "type": "fact",
+                    "timestamp": "1",
+                },
+            ]
+        )
         results = await bm25.search("", top_k=5)
         assert results == []
 
@@ -104,8 +158,22 @@ class TestBM25Index:
     async def test_chinese_tokenization(self, bm25):
         """中文字符可被索引和检索（FTS5 unicode61 以单个字符为 token）。"""
         docs = [
-            {"doc_id": "zh1", "content": "华为手机很好用", "source_msg_id": "m1", "thread_id": "t1", "type": "fact", "timestamp": "1"},
-            {"doc_id": "zh2", "content": "苹果手机也不错", "source_msg_id": "m2", "thread_id": "t2", "type": "preference", "timestamp": "2"},
+            {
+                "doc_id": "zh1",
+                "content": "华为手机很好用",
+                "source_msg_id": "m1",
+                "thread_id": "t1",
+                "type": "fact",
+                "timestamp": "1",
+            },
+            {
+                "doc_id": "zh2",
+                "content": "苹果手机也不错",
+                "source_msg_id": "m2",
+                "thread_id": "t2",
+                "type": "preference",
+                "timestamp": "2",
+            },
         ]
         await bm25.add_documents(docs)
 

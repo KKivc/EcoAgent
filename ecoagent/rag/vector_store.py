@@ -81,7 +81,9 @@ class VectorStore:
             texts = [c.content for c in chunks]
             embeddings = self._embedding_service.embed_batch(texts)
             if not embeddings:
-                logger.warning("VectorStore.add_documents skipped: EmbeddingService returned empty.")
+                logger.warning(
+                    "VectorStore.add_documents skipped: EmbeddingService returned empty."
+                )
                 return 0
 
             ids = [f"{c.source}::{c.chunk_index}" for c in chunks]

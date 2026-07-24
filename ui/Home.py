@@ -4,6 +4,8 @@ Features:
 - 消息气泡（用户右对齐、AI 左对齐）
 - Markdown 渲染 AI 回复
 - Live Dissect（每条 AI 回复下方的推理步骤展开）
+- 打字动画加载指示器
+- 消息复制按钮
 - 侧边栏历史对话列表
 - 后端健康检测
 """
@@ -11,10 +13,17 @@ Features:
 from __future__ import annotations
 
 import logging
+import uuid
+from datetime import datetime
 
 import streamlit as st
 
 from ui.api_client import ApiClient
+from ui.utils import (
+    load_css,
+    render_message_actions,
+    typing_indicator,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -23,23 +32,21 @@ st.set_page_config(
     page_title="EcoAgent 电商客服",
     page_icon="🤖",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
+
+load_css()
 
 # ── Session State 初始化 ────────────────────────────────
 _DEFAULT_API_BASE = "http://localhost:8000/api"
 
 
 def _init_state() -> None:
-    """初始化或恢复 session_state 字段。"""
     if "api_client" not in st.session_state:
-        st.session_state.api_client = ApiClient(
-            base_url=_DEFAULT_API_BASE,
-        )
+        st.session_state.api_client = ApiClient(base_url=_DEFAULT_API_BASE)
     if "messages" not in st.session_state:
         st.session_state.messages = []
     if "thread_id" not in st.session_state:
-        import uuid
-
         st.session_state.thread_id = uuid.uuid4().hex[:12]
     if "conversations" not in st.session_state:
         st.session_state.conversations = {}  # thread_id → messages list
@@ -62,11 +69,9 @@ def _render_trace(trace: dict) -> None:
         worker_results = result.get("worker_results", {})
         routing_decision = result.get("routing_decision", "")
 
-        # 路由信息
         if routing_decision:
             st.markdown(f"**路由决策**: `{routing_decision}`")
 
-        # 推理轨迹步骤
         if reasoning_trail:
             st.markdown("**推理步骤**")
             for step in reasoning_trail:
@@ -76,7 +81,6 @@ def _render_trace(trace: dict) -> None:
                 out = step.get("output_summary", "")
                 latency = step.get("latency_ms", 0)
 
-                # 根据类型选择图标
                 icon = {"routing": "🔵", "execution": "🟢", "synthesis": "🟠"}.get(step_type, "⚪")
 
                 with st.container():
@@ -102,7 +106,6 @@ def _render_trace(trace: dict) -> None:
                         )
                     st.divider()
         else:
-            # 降级：从 trace result 展示
             st.markdown("**步骤概述**")
             st.json(
                 {
@@ -112,7 +115,6 @@ def _render_trace(trace: dict) -> None:
                 }
             )
 
-        # Worker 执行详情
         if worker_results:
             st.markdown("**Worker 执行**")
             for worker_name, w_result in worker_results.items():
@@ -133,10 +135,8 @@ def _render_trace(trace: dict) -> None:
 
 def _switch_conversation(thread_id: str) -> None:
     """切换到指定 thread_id 的对话。"""
-    # 保存当前对话
     if st.session_state.thread_id and st.session_state.messages:
         st.session_state.conversations[st.session_state.thread_id] = st.session_state.messages
-    # 加载目标对话
     st.session_state.thread_id = thread_id
     st.session_state.messages = st.session_state.conversations.get(thread_id, [])
     st.rerun()
@@ -144,12 +144,8 @@ def _switch_conversation(thread_id: str) -> None:
 
 def _new_conversation() -> None:
     """新建对话。"""
-    import uuid
-
-    # 保存当前
     if st.session_state.thread_id and st.session_state.messages:
         st.session_state.conversations[st.session_state.thread_id] = st.session_state.messages
-    # 创建新对话
     st.session_state.thread_id = uuid.uuid4().hex[:12]
     st.session_state.messages = []
     st.rerun()
@@ -197,86 +193,95 @@ with st.sidebar:
 # ── 健康检测 ────────────────────────────────────────────
 if not st.session_state.api_client.health_check():
     st.error("⚠️ 后端服务未连接，请确认 FastAPI 已启动")
-    if st.button("重试连接"):
+    if st.button("重试连接", key="retry_health"):
         st.rerun()
 
 # ── 消息区域 ────────────────────────────────────────────
 st.title("💬 EcoAgent 电商客服")
 
-# 已有消息渲染
+# 已有的消息
 for idx, msg in enumerate(st.session_state.messages):
     role = msg.get("role", "user")
     content = _clean_message(msg)
 
     with st.chat_message(role):
         st.markdown(content, unsafe_allow_html=False)
-        # 拷贝按钮（代码块中文本已可选中复制，不需要额外 UI）
 
-        # Live Dissect: AI 回复下方展开推理过程
-        if role == "assistant" and msg.get("trace"):
-            _render_trace(msg["trace"])
+        # AI 消息 → 操作栏（复制）+ Live Dissect
+        if role == "assistant":
+            render_message_actions(content, msg_index=idx)
 
+            if msg.get("trace"):
+                _render_trace(msg["trace"])
 
-# ── 消息输入区域 ─────────────────────────────────────────
+# ── 消息输入 ────────────────────────────────────────────
 
-# 处理用户输入（在脚本主体中执行，不是在回调里）
+# pending 状态但不显示为独立气泡 — 改用 st.status 指示器
+pending = st.session_state.get("pending", False)
+
+if pending:
+    # 检查是否刚刚发送（最后一条是用户消息且没有 AI 回复）
+    has_user_last = (
+        st.session_state.messages and st.session_state.messages[-1].get("role") == "user"
+    )
+    if has_user_last:
+        with st.chat_message("assistant"):
+            st.markdown(typing_indicator(), unsafe_allow_html=True)
+
+# chat_input 放在底部
 prompt = st.chat_input(
-    "请输入您的问题...",
-    key="_input_key",
-    disabled=st.session_state.get("pending", False),
+    "输入您的问题… (Shift+Enter 换行)",
+    key="_chat_input",
+    disabled=pending,
 )
 
-if prompt and not st.session_state.get("pending"):
-    # 添加用户消息
-    user_msg = {"role": "user", "content": prompt}
-    st.session_state.messages.append(user_msg)
+if prompt and not pending:
+    # 用户提交
+    st.session_state.messages.append(
+        {"role": "user", "content": prompt, "_ts": datetime.now().isoformat()}
+    )
     st.session_state.pending = True
+    st.rerun()
 
-    # 调用 API（同步上下文，用 asyncio.run 桥接）
+# ── Pending 处理 — API 调用 ──────────────────────────────
+_should_call_api = (
+    st.session_state.get("pending")
+    and st.session_state.messages
+    and st.session_state.messages[-1].get("role") == "user"
+)
+if _should_call_api:
+    import asyncio
+
+    client: ApiClient = st.session_state.api_client
+    thread_id: str = st.session_state.thread_id
+    last_msg = st.session_state.messages[-1]["content"]
+
     try:
-        import asyncio
-
-        client: ApiClient = st.session_state.api_client
-        thread_id: str = st.session_state.thread_id
-
-        result = asyncio.run(client.chat(message=prompt, thread_id=thread_id))
-
+        result = asyncio.run(client.chat(message=last_msg, thread_id=thread_id))
         if result is None:
-            st.session_state.messages.append(
-                {
-                    "role": "assistant",
-                    "content": "❌ 请求失败，请检查后端服务是否正常运行。",
-                    "trace": None,
-                }
-            )
+            ai_msg: dict = {
+                "role": "assistant",
+                "content": "❌ 请求失败，请检查后端服务是否正常运行。",
+                "trace": None,
+            }
         else:
             response = result.get("response", "")
             if response:
-                # 获取 trace
                 trace = asyncio.run(client.get_trace(thread_id))
                 ai_msg = {
                     "role": "assistant",
                     "content": response,
                     "trace": trace,
                 }
-                st.session_state.messages.append(ai_msg)
-
-            # 保存到对话历史
-            st.session_state.conversations[thread_id] = list(st.session_state.messages)
+            else:
+                ai_msg = {"role": "assistant", "content": "(空回复)", "trace": None}
+        st.session_state.messages.append(ai_msg)
+        st.session_state.conversations[thread_id] = list(st.session_state.messages)
     except Exception as e:
         logger.error("chat request failed", exc_info=True)
         st.session_state.messages.append(
-            {
-                "role": "assistant",
-                "content": f"❌ 发生错误: {e}",
-                "trace": None,
-            }
+            {"role": "assistant", "content": f"❌ 发生错误: {e}", "trace": None}
         )
     finally:
         st.session_state.pending = False
         st.rerun()
-
-# 发送中 spinner（在上次 ScriptRun 开始 pending 且还没结果时展示）
-if st.session_state.get("pending"):
-    with st.chat_message("assistant"):
-        st.markdown("🤔 **思考中...**")

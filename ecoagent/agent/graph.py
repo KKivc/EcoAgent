@@ -52,7 +52,12 @@ def _make_decide_next(worker_names: set[str]):
             return "synthesize"
 
         # 低置信度：不派发 Worker，走 synthesize 让 LLM 自然回复
-        if decision in ("product", "order", "policy", "mixed") and confidence < 0.6:
+        if decision in ("product", "order", "policy", "mixed") and confidence < 0.4:
+            logger.info(
+                "Routing %s with confidence %.2f < 0.4 → skip Workers",
+                decision,
+                confidence,
+            )
             return "synthesize"
 
         if decision in worker_names:
@@ -147,14 +152,45 @@ def _make_worker_nodes(
                 if hasattr(m, "type") and m.type == "human":
                     user_input = m.content or ""
                     break
+            # 从 messages 提取上一轮对话作为轻量上下文（最后一段 user+ai 对）
+            _prev_pair: list[str] = []
+            for m in reversed(messages):
+                role = getattr(m, "type", "")
+                content = (m.content or "").strip() if hasattr(m, "content") else ""
+                if not content:
+                    continue
+                if role == "ai" and len(_prev_pair) < 2:
+                    _prev_pair.insert(0, f"助手：{content[:200]}")
+                elif role == "human" and content != user_input and len(_prev_pair) < 2:
+                    _prev_pair.insert(0, f"用户：{content[:100]}")
+                if len(_prev_pair) >= 2:
+                    break
+            if _prev_pair and user_input:
+                ctx = "；".join(_prev_pair)
+                user_input = f"{user_input}\n\n（上一轮对话：{ctx}）"
 
             cfg_extra = (config or {}).get("configurable", {})
+
+            # 构造三层记忆上下文传给 Worker
+            _wm = state.get("working_memory") or {}
+            _injected = _wm.get("injected_context") or {}
 
             context = WorkerContext(
                 config=cfg_extra.get("_config", {}),
                 llm_client=cfg_extra.get("_llm_client"),
                 tool_registry=cfg_extra.get("_tool_registry"),
                 db_session=cfg_extra.get("_db_session"),
+                chat_history=[
+                    {
+                        "role": "user" if getattr(m, "type", "") == "human" else "assistant",
+                        "content": m.content or "",
+                    }
+                    for m in messages
+                    if hasattr(m, "type")
+                    and getattr(m, "type", "") in ("human", "ai")
+                    and m.content
+                ],
+                user_context=_injected if _injected else None,
             )
 
             _t0 = time.monotonic()
@@ -192,6 +228,14 @@ async def _synthesize(
     """合成节点 — 整合 Worker 结果生成最终回复。"""
     _t0 = time.monotonic()
     worker_results = state.get("worker_results", {})
+
+    import sys
+
+    sys.stderr.write(
+        f"[DIAG] Synthesize: worker_results_keys={list(worker_results.keys())} "
+        f"phase={state.get('current_phase')} routing={state.get('routing_decision')}\n"
+    )
+    sys.stderr.flush()
 
     valid = {
         name: info
@@ -261,7 +305,7 @@ async def _synthesize(
         "_final_response": response_text,
         "working_memory": {
             "reasoning_trail": trail,
-            "_node_timing": {"synthesis_ms": _synth_ms},
+            "_node_timing": {**node_timing, "synthesis_ms": _synth_ms},
         },
     }
 
@@ -523,7 +567,10 @@ async def _extract_entities(
     if query:
         try:
             hits = await memory_tool.recall(
-                cfg_extra.get("thread_id", ""), query, top_k=3, user_id=user_id,
+                cfg_extra.get("thread_id", ""),
+                query,
+                top_k=3,
+                user_id=user_id,
             )
             memories = [h["content"] for h in hits]
         except Exception:

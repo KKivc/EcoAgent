@@ -6,12 +6,13 @@ import logging
 import os
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 
 from ecoagent.api.deps import get_kbrag
 from ecoagent.api.schemas import (
     DocumentItem,
     DocumentListResponse,
+    IngestStatusResponse,
     SearchResponse,
     SearchResultItem,
     UploadResponse,
@@ -24,6 +25,48 @@ router = APIRouter(prefix="/kb")
 ALLOWED_EXTENSIONS = {".md", ".pdf", ".docx", ".txt"}
 MAX_UPLOAD_SIZE = 10 * 1024 * 1024  # 10 MB
 UPLOAD_DIR = "data/uploads"
+
+
+def _get_status_store(app) -> dict[str, dict]:
+    """获取应用级的内存状态字典。"""
+    if not hasattr(app.state, "_ingest_status"):
+        app.state._ingest_status = {}
+    return app.state._ingest_status
+
+
+async def _background_ingest(
+    app,
+    filename: str,
+    file_path: str,
+) -> None:
+    """后台执行 ingest_document（asyncio.create_task 调用）。"""
+
+    kbrag = getattr(app.state, "kbrag", None)
+    if kbrag is None:
+        _get_status_store(app)[filename] = {
+            "status": "failed",
+            "chunk_count": 0,
+            "error": "KBRAG not available",
+        }
+        return
+
+    store = _get_status_store(app)
+    store[filename] = {"status": "pending", "chunk_count": 0, "error": ""}
+
+    def _progress(stage: str, data: dict) -> None:
+        store[filename] = {"status": stage, **data}
+
+    try:
+        result = await kbrag.ingest_document(file_path, progress_callback=_progress)
+        store[filename] = {
+            "status": "complete",
+            "chunk_count": result.get("chunk_count", 0),
+            "error": "",
+        }
+        logger.info("Ingest complete: %s (%d chunks)", filename, result.get("chunk_count", 0))
+    except Exception:
+        logger.warning("Ingest failed for %s", file_path, exc_info=True)
+        store[filename] = {"status": "failed", "chunk_count": 0, "error": "See server logs"}
 
 
 def _validate_filename(filename: str) -> str:
@@ -58,12 +101,16 @@ def _validate_extension(filename: str) -> None:
 @router.post("/upload", response_model=UploadResponse)
 async def upload_document(
     file: UploadFile,
+    request: Request,
     kbrag=Depends(get_kbrag),
 ) -> UploadResponse:
-    """上传并入库一个文档。
+    """上传一个文档。
 
-    校验 → 保存 → 调用 KBRAG 解析入库 → 返回 chunk 数量。
+    校验 → 保存 → 后台（asyncio）入库 → 立即返回。
+    多个文件同时上传时并发处理。
     """
+    import asyncio
+
     # ── 校验 ──
     filename = _validate_filename(file.filename or "unknown")
     _validate_extension(filename)
@@ -81,35 +128,48 @@ async def upload_document(
     with open(file_path, "wb") as f:
         f.write(raw)
 
-    # ── 入库 ──
-    result = await kbrag.ingest_document(file_path)
+    # ── 启动后台入库（asyncio.create_task）──
+    asyncio.create_task(_background_ingest(request.app, filename, file_path))
+    logger.info("Started background ingest for %s", filename)
 
     return UploadResponse(
-        filename=result.get("filename", filename),
-        chunk_count=result.get("chunk_count", 0),
-        message=f"Successfully ingested {result.get('chunk_count', 0)} chunks",
+        filename=filename,
+        chunk_count=0,
+        message="上传成功，文件正在后台入库",
     )
 
 
 @router.get("/documents", response_model=DocumentListResponse)
-async def list_documents() -> DocumentListResponse:
-    """列出已上传的文档元信息。"""
-    if not os.path.isdir(UPLOAD_DIR):
+async def list_documents(
+    kbrag=Depends(get_kbrag),
+) -> DocumentListResponse:
+    """列出已入库的文档元信息（从向量索引获取，而非文件系统）。"""
+    # 查询向量存储中的实际索引状态
+    indexed_filenames: list[str] = []
+    if kbrag is not None:
+        try:
+            indexed_filenames = kbrag.vector_store.list_documents()
+        except Exception:
+            logger.warning("Failed to query vector store for document list", exc_info=True)
+
+    if not indexed_filenames:
         return DocumentListResponse(documents=[], total=0)
 
+    # 交叉关联文件系统以获取元信息
     items: list[DocumentItem] = []
-    for name in sorted(os.listdir(UPLOAD_DIR)):
+    for name in sorted(indexed_filenames):
         full = os.path.join(UPLOAD_DIR, name)
-        if not os.path.isfile(full):
-            continue
-        stat = os.stat(full)
-        items.append(
-            DocumentItem(
-                filename=name,
-                size_bytes=stat.st_size,
-                last_modified=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stat.st_mtime)),
+        if os.path.isfile(full):
+            stat = os.stat(full)
+            items.append(
+                DocumentItem(
+                    filename=name,
+                    size_bytes=stat.st_size,
+                    last_modified=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stat.st_mtime)),
+                )
             )
-        )
+        else:
+            items.append(DocumentItem(filename=name, size_bytes=0, last_modified=""))
 
     return DocumentListResponse(documents=items, total=len(items))
 
@@ -169,4 +229,89 @@ async def delete_document(
     except Exception:
         logger.warning("Failed to delete vector index for %s", safe, exc_info=True)
 
+    # BM25 缓存失效
+    if kbrag.retriever is not None:
+        try:
+            kbrag.retriever.invalidate_cache()
+        except Exception:
+            logger.warning("Failed to invalidate retriever BM25 cache", exc_info=True)
+
     logger.info("Deleted document: %s", safe)
+
+
+@router.get("/documents/{filename}/status", response_model=IngestStatusResponse)
+async def get_document_status(
+    filename: str,
+    request: Request,
+) -> IngestStatusResponse:
+    """查询指定文档的入库进度状态（从内存读取）。"""
+    safe = _validate_filename(filename)
+    store = _get_status_store(request.app)
+    data = store.get(safe, {"status": "unknown", "chunk_count": 0, "error": ""})
+    return IngestStatusResponse(filename=safe, **data)
+
+
+@router.get("/diagnose")
+async def diagnose_kb(request: Request) -> dict:
+    """诊断 KB 各组件状态。"""
+    import os as _os
+
+    kbrag = getattr(request.app.state, "kbrag", None)
+
+    # KBRAG 各组件状态
+    vect_enabled = False
+    embed_enabled = False
+    retriever_ok = False
+    extractor_enabled = False
+    graph_store_enabled = False
+    if kbrag is not None:
+        vs = getattr(kbrag, "vector_store", None)
+        if vs is not None:
+            vect_enabled = True
+            emb = getattr(vs, "_embedding_service", None)
+            if emb is not None:
+                embed_enabled = getattr(emb, "_enabled", False)
+        retriever_ok = getattr(kbrag, "retriever", None) is not None
+        ex = getattr(kbrag, "extractor", None)
+        if ex is not None:
+            extractor_enabled = getattr(ex, "_enabled", False)
+        gs = getattr(kbrag, "graph_store", None)
+        if gs is not None:
+            graph_store_enabled = getattr(gs, "_enabled", False)
+
+    # 后台任务数量
+    pending_tasks = sum(
+        1
+        for s in _get_status_store(request.app).values()
+        if s.get("status") not in ("complete", "failed", "unknown")
+    )
+
+    # 文件系统和向量存储中的文档数
+    upload_files = []
+    if _os.path.isdir("data/uploads"):
+        upload_files = [
+            f
+            for f in _os.listdir("data/uploads")
+            if _os.path.isfile(_os.path.join("data/uploads", f))
+        ]
+
+    vs_docs: list[str] = []
+    if vect_enabled:
+        try:
+            vs_docs = kbrag.vector_store.list_documents()  # type: ignore[union-attr]
+        except Exception:
+            vs_docs = []
+
+    return {
+        "krag_initialized": kbrag is not None,
+        "vector_store_ready": vect_enabled,
+        "embedding_enabled": embed_enabled,
+        "entity_extractor_enabled": extractor_enabled,
+        "graph_store_enabled": graph_store_enabled,
+        "retriever_available": retriever_ok,
+        "pending_tasks": pending_tasks,
+        "upload_dir_files": len(upload_files),
+        "upload_dir_filenames": upload_files,
+        "vector_store_docs": len(vs_docs),
+        "vector_store_filenames": vs_docs,
+    }

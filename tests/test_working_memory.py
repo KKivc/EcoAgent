@@ -179,7 +179,18 @@ class TestMergeWorkingMemory:
         wm = WorkingMemory.default()
         merged = _merge_working_memory(
             wm,
-            {"entities": {"华为Mate60": {"value": "华为Mate60", "category": "product", "source": "extraction", "confidence": 0.9, "turn": 1, "updated_at": ""}}},
+            {
+                "entities": {
+                    "华为Mate60": {
+                        "value": "华为Mate60",
+                        "category": "product",
+                        "source": "extraction",
+                        "confidence": 0.9,
+                        "turn": 1,
+                        "updated_at": "",
+                    }
+                }
+            },
         )
         assert len(merged["entities"]) == 1
         assert merged["entities"]["华为Mate60"]["category"] == "product"
@@ -187,7 +198,18 @@ class TestMergeWorkingMemory:
         # 追加第二个实体
         merged = _merge_working_memory(
             merged,
-            {"entities": {"OD20240701": {"value": "OD20240701", "category": "order", "source": "extraction", "confidence": 0.8, "turn": 1, "updated_at": ""}}},
+            {
+                "entities": {
+                    "OD20240701": {
+                        "value": "OD20240701",
+                        "category": "order",
+                        "source": "extraction",
+                        "confidence": 0.8,
+                        "turn": 1,
+                        "updated_at": "",
+                    }
+                }
+            },
         )
         assert len(merged["entities"]) == 2
         assert "华为Mate60" in merged["entities"]
@@ -664,7 +686,9 @@ class TestReasoningTrail:
         )
 
         trail = result.get("working_memory", {}).get("reasoning_trail", [])
-        types = [s.get("type") for s in trail if s.get("type") in ("routing", "execution", "synthesis")]
+        types = [
+            s.get("type") for s in trail if s.get("type") in ("routing", "execution", "synthesis")
+        ]
 
         # 顺序应为 routing → execution → synthesis
         routing_idx = types.index("routing")

@@ -75,6 +75,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             llm_client=app.state.llm_client,
             worker_registry=worker_registry,
         )
+        _node_names = {n for n, _ in app.state.graph.nodes.items()}
+        _has_w = bool({n for n in _node_names if n.startswith("execute_")})
+        import sys as _sys
+
+        _sys.stderr.write(
+            f"[DIAG] Graph built: worker_registry={list(worker_registry) if worker_registry else None} "
+            f"nodes={sorted(_node_names)} has_worker_nodes={_has_w}\n"
+        )
+        _sys.stderr.flush()
     except Exception:
         logger.warning("Failed to build supervisor graph", exc_info=True)
         app.state.graph = None
@@ -108,6 +117,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             probe.ping()
             probe.close()
             redis_client = aioredis.from_url(cfg.redis_url)
+            app.state._redis_client = redis_client
             stm = ShortTermMemory(client=redis_client)
         except Exception:
             stm = ShortTermMemory()  # fakeredis 降级
@@ -189,6 +199,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await _bm25.close()
         except Exception:
             pass
+
     await close_db()
 
 

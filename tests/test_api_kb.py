@@ -2,6 +2,7 @@
 
 测试策略：mock KBRAG，用 tmp_path 模拟文件操作。
 """
+
 from __future__ import annotations
 
 import os
@@ -17,15 +18,19 @@ from ecoagent.api.main import app
 # ── Helpers ──────────────────────────────────────────────────
 
 
-def _mock_kbrag(chunk_count: int = 3) -> MagicMock:
+def _mock_kbrag(chunk_count: int = 3, indexed_docs: list[str] | None = None) -> MagicMock:
     """创建一个 mock KBRAG，ingest_document 返回固定 chunk_count。"""
     kb = MagicMock()
-    kb.ingest_document = AsyncMock(return_value={
-        "filename": "test.md",
-        "chunk_count": chunk_count,
-        "entity_count": 0,
-        "relation_count": 0,
-    })
+    kb.ingest_document = AsyncMock(
+        return_value={
+            "filename": "test.md",
+            "chunk_count": chunk_count,
+            "entity_count": 0,
+            "relation_count": 0,
+        }
+    )
+    kb.vector_store = MagicMock()
+    kb.vector_store.list_documents.return_value = indexed_docs or []
     return kb
 
 
@@ -123,8 +128,9 @@ class TestUploadDocument:
         assert resp.status_code == 200
         body = resp.json()
         assert body["filename"] == "test.md"
-        assert body["chunk_count"] == 5
-        assert body["message"] == "Successfully ingested 5 chunks"
+        # 异步 ingest：upload 立即返回，chunk_count 暂为 0
+        assert body["chunk_count"] == 0
+        assert "后台" in body["message"]
 
         # 文件应实际写入 uploads 目录
         assert os.path.isfile(os.path.join(tmp_path, "test.md"))
@@ -159,6 +165,7 @@ class TestListDocuments:
         import ecoagent.api.routes.kb as kb_routes
 
         monkeypatch.setattr(kb_routes, "UPLOAD_DIR", str(tmp_path))
+        app.dependency_overrides[get_kbrag] = lambda: _mock_kbrag()
 
         with TestClient(app) as client:
             resp = client.get("/api/kb/documents")
@@ -167,11 +174,15 @@ class TestListDocuments:
         assert body["documents"] == []
         assert body["total"] == 0
 
+        app.dependency_overrides.clear()
+
     def test_list_documents_with_files(self, tmp_path, monkeypatch):
         """有文件 → 返回文件元信息"""
         import ecoagent.api.routes.kb as kb_routes
 
         monkeypatch.setattr(kb_routes, "UPLOAD_DIR", str(tmp_path))
+        app.dependency_overrides[get_kbrag] = lambda: _mock_kbrag(indexed_docs=["a.md", "b.pdf"])
+
         (tmp_path / "a.md").write_text("# A", encoding="utf-8")
         (tmp_path / "b.pdf").write_text("B", encoding="utf-8")
 
@@ -185,6 +196,8 @@ class TestListDocuments:
         for d in body["documents"]:
             assert "size_bytes" in d
             assert "last_modified" in d
+
+        app.dependency_overrides.clear()
 
 
 # ── Delete ───────────────────────────────────────────────────

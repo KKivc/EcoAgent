@@ -19,6 +19,9 @@ from typing import Any
 
 from ecoagent.rag.extractor import RelationType
 
+# 抑制 Neo4j 5.x 中 id() 弃用警告（功能不受影响）
+logging.getLogger("neo4j.notifications").setLevel(logging.ERROR)
+
 logger = logging.getLogger(__name__)
 
 

@@ -30,6 +30,9 @@ GENERAL_PROMPT = _sections[1] if len(_sections) > 1 else ""
 DISTILL_PROMPT = _read_prompt("distill")
 """System prompt for SessionDistiller — fact/preference/profile extraction."""
 
+SUMMARIZE_PROMPT = _read_prompt("summarize")
+"""System prompt for conversation history summary compression."""
+
 __all__ = [
     "EXTRACT_SYSTEM_PROMPT",
     "ROUTING_SYSTEM_PROMPT",

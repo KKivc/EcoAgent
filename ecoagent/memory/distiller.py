@@ -42,10 +42,20 @@ class SessionDistiller:
         llm_client: LLMClient | Any,
         chroma_collection: Any,
         session_factory: Any = None,
+        bm25_index: Any = None,
     ) -> None:
+        """初始化会话蒸馏器。
+
+        Args:
+            llm_client: LLM 客户端，用于提取对话知识。
+            chroma_collection: ChromaDB Collection，用于存储向量化记忆。
+            session_factory: 可选的 SQLAlchemy session factory。
+            bm25_index: 可选的 BM25Index 实例。传入后蒸馏结果同时写入 BM25 FTS 索引。
+        """
         self._llm = llm_client
         self._collection = chroma_collection
         self._session_factory = session_factory
+        self._bm25_index = bm25_index
 
     async def distill_one_turn(
         self,
@@ -92,7 +102,9 @@ class SessionDistiller:
 
             parsed = json.loads(response.content)
         except (json.JSONDecodeError, TypeError, ValueError) as e:
-            logger.warning("Distiller: failed to parse LLM response for thread %s: %s", thread_id, e)
+            logger.warning(
+                "Distiller: failed to parse LLM response for thread %s: %s", thread_id, e
+            )
             return []
         except Exception as e:
             logger.warning("Distiller: LLM call failed for thread %s: %s", thread_id, e)
@@ -115,13 +127,16 @@ class SessionDistiller:
                     doc_id = f"chunk_{thread_id}_{uuid4().hex[:8]}"
                     type_label = TYPE_LABEL_MAP.get(fact_type, "fact")
                     documents.append(item)
-                    metadatas_list.append({
-                        "type": type_label,
-                        "source_msg_id": (source_msg_ids or ("", ""))[0],
-                        "thread_id": thread_id,
-                        "turn": turn,
-                        "timestamp": time.time(),
-                    })
+                    metadatas_list.append(
+                        {
+                            "type": type_label,
+                            "source_msg_id": (source_msg_ids or ("", ""))[0],
+                            "thread_id": thread_id,
+                            "turn": turn,
+                            "timestamp": time.time(),
+                            "user_id": user_id,
+                        }
+                    )
                     ids.append(doc_id)
                     chunk_ids.append(doc_id)
 
@@ -130,13 +145,16 @@ class SessionDistiller:
             if summary and summary.strip():
                 doc_id = f"chunk_{thread_id}_{uuid4().hex[:8]}"
                 documents.append(summary)
-                metadatas_list.append({
-                    "type": "summary",
-                    "source_msg_id": (source_msg_ids or ("", ""))[0],
-                    "thread_id": thread_id,
-                    "turn": turn,
-                    "timestamp": time.time(),
-                })
+                metadatas_list.append(
+                    {
+                        "type": "summary",
+                        "source_msg_id": (source_msg_ids or ("", ""))[0],
+                        "thread_id": thread_id,
+                        "turn": turn,
+                        "timestamp": time.time(),
+                        "user_id": user_id,
+                    }
+                )
                 ids.append(doc_id)
                 chunk_ids.append(doc_id)
 
@@ -149,11 +167,35 @@ class SessionDistiller:
                 metadatas=metadatas_list,
             )
 
+            # Step 2b: 同步写入 BM25 全文索引（如果配置了 bm25_index）
+            if self._bm25_index is not None:
+                try:
+                    bm25_docs = []
+                    for i, doc_id in enumerate(ids):
+                        bm25_docs.append(
+                            {
+                                "doc_id": doc_id,
+                                "content": documents[i],
+                                "source_msg_id": metadatas_list[i].get("source_msg_id", ""),
+                                "thread_id": metadatas_list[i].get("thread_id", ""),
+                                "type": metadatas_list[i].get("type", "fact"),
+                                "timestamp": str(metadatas_list[i].get("timestamp", time.time())),
+                                "user_id": str(metadatas_list[i].get("user_id", 0)),
+                            }
+                        )
+                    # BM25 docs 中包含 user_id（虽然 FTS 不索引，但后续可扩展）
+                    await self._bm25_index.add_documents(bm25_docs)
+                except Exception:
+                    logger.warning(
+                        "Distiller: BM25 write failed for thread %s", thread_id, exc_info=True
+                    )
+
             # Step 3: 画像写入/合并到 SQLite User 表
             profile = parsed.get("profile")
             if profile and self._session_factory and user_id:
                 try:
                     from ecoagent.data.models import User
+
                     async with self._session_factory() as session:
                         user = await session.get(User, user_id)
                         if user is None:

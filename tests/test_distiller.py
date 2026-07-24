@@ -39,7 +39,9 @@ class MockLLMClient:
 
     def __init__(self) -> None:
         self.chat_calls: list[list] = []
-        self._response = LLMResponse(content='{"facts": [], "preferences": [], "summary": "", "questions": []}')
+        self._response = LLMResponse(
+            content='{"facts": [], "preferences": [], "summary": "", "questions": []}'
+        )
 
     def set_response(self, content: str) -> None:
         self._response = LLMResponse(content=content)
@@ -158,9 +160,7 @@ class TestDistillOneTurn:
         """LLM 返回全部空列表 → 不应写入 ChromaDB。"""
         from ecoagent.memory.distiller import SessionDistiller
 
-        mock_llm.set_response(
-            '{"facts": [], "preferences": [], "summary": "", "questions": []}'
-        )
+        mock_llm.set_response('{"facts": [], "preferences": [], "summary": "", "questions": []}')
 
         distiller = SessionDistiller(
             llm_client=mock_llm,

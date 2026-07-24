@@ -30,6 +30,12 @@ class WorkerContext:
     tool_registry: ToolRegistry | None = None
     """工具注册表（可选，用于执行 Worker 工具）。"""
 
+    chat_history: list[dict] | None = None
+    """L1 短时记忆：最近对话历史 [{role, content}, ...]，用于上下文理解。"""
+
+    user_context: dict | None = None
+    """L3 长时记忆：{profile: str, memories: list[str]}，含用户画像和检索事实。"""
+
 
 @dataclass
 class WorkerResult:
@@ -72,10 +78,13 @@ class BaseWorkerAgent(ABC):
         """Worker 系统 Prompt。"""
         ...
 
-    MAX_REACT_ROUNDS: int = 5
-    """ReAct 循环最大轮次。"""
+    MAX_REACT_ROUNDS: int = 15
+    """ReAct 循环最大轮次（安全阀，防止无限循环）。"""
 
-    TOOL_TIMEOUT: int = 10
+    MAX_REACT_TOKENS: int = 8000
+    """ReAct 循环累计 token 上限（含 prompt + completion）。"""
+
+    TOOL_TIMEOUT: int = 30
     """单次工具执行超时（秒）。"""
 
     @property
@@ -115,14 +124,31 @@ class BaseWorkerAgent(ABC):
             t for t in tool_reg.list_openai_tools() if t["function"]["name"] in self.available_tools
         ]
 
-        # 4. 初始化消息列表
+        # 4. 初始化消息列表（含三层记忆上下文）
         all_messages: list[Message] = [
             Message(role="system", content=self.system_prompt),
-            Message(role="user", content=user_input),
         ]
+        # L1：插入最近 1 轮对话（避免 prompt 过长导致超时）
+        if context.chat_history:
+            for h in context.chat_history[-2:]:  # 最近 1 轮 user+assistant
+                all_messages.append(Message(role=h["role"], content=h["content"]))
+        # L3：注入用户画像 + 检索记忆到 system prompt
+        _sys_extra = ""
+        if context.user_context:
+            _profile = context.user_context.get("profile", "")
+            _memories = context.user_context.get("memories", [])
+            if _profile:
+                _sys_extra += f"\n用户信息：{_profile}"
+            if _memories:
+                _sys_extra += "\n相关记忆：\n" + "\n".join(f"- {m}" for m in _memories[:5])
+        if _sys_extra:
+            all_messages[0] = Message(role="system", content=self.system_prompt + _sys_extra)
+        # 当前用户问题（始终最后）
+        all_messages.append(Message(role="user", content=user_input))
 
         trace_steps: list[dict] = []
         final_response = ""
+        _cumulative_tokens = 0  # ReAct 循环累计 token 消耗
 
         # 5. ReAct 循环
         for round_idx in range(self.MAX_REACT_ROUNDS):
@@ -138,14 +164,26 @@ class BaseWorkerAgent(ABC):
                     trace_steps=trace_steps,
                 )
 
+            # 仅累计 completion_tokens（prompt 重复发送不应计入预算）
+            usage = response.usage or {}
+            round_tokens = usage.get("completion_tokens", 0) or 0
+            _cumulative_tokens += round_tokens
+
             trace_steps.append(
                 {
                     "round": round_idx,
                     "type": "llm_call",
                     "tool_calls": bool(response.tool_calls),
                     "finish_reason": response.finish_reason,
+                    "output_tokens": round_tokens,
+                    "cumulative_output_tokens": _cumulative_tokens,
                 }
             )
+
+            # 累计 completion_tokens 超过预算时截断
+            if _cumulative_tokens > self.MAX_REACT_TOKENS:
+                final_response = "（已超过处理预算，请简化您的问题）"
+                break
 
             # 5a. 无 tool_calls → 最终回复
             if not response.tool_calls:
@@ -216,8 +254,8 @@ class BaseWorkerAgent(ABC):
                 )
 
         else:
-            # 循环正常结束（达到 MAX_REACT_ROUNDS 未 break）
-            final_response = final_response or "（已达到处理轮次上限，请重新描述您的问题）"
+            # 循环正常结束（达到 MAX_REACT_ROUNDS 安全阀未 break）
+            final_response = final_response or "（已达到处理上限，请重新描述您的问题）"
 
         return WorkerResult(
             response=final_response,

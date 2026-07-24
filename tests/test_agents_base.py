@@ -438,7 +438,7 @@ class TestReActProcess:
         result = await worker.process("一直查", ctx)
 
         assert result.success is True
-        assert "处理轮次上限" in result.response
+        assert "已达到处理上限" in result.response
         assert mock_llm.call_count == 3  # 只调了 MAX_REACT_ROUNDS 次
 
     @pytest.mark.asyncio

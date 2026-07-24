@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -170,13 +171,11 @@ def supervisor_routing_node(
             messages, llm_client, user_context=injected_context
         )
         _routing_ms = (time.monotonic() - _t0) * 1000
-        logger.info(
-            "Route: decision=%s confidence=%.3f plan=%s latency=%.0fms",
-            decision,
-            confidence,
-            new_plan,
-            _routing_ms,
+        sys.stderr.write(
+            f"[DIAG] Route: decision={decision} confidence={confidence:.3f} "
+            f"plan={new_plan} latency={_routing_ms:.0f}ms query={original_query[:60]}\n"
         )
+        sys.stderr.flush()
 
         update: dict[str, Any] = {
             "routing_decision": decision,

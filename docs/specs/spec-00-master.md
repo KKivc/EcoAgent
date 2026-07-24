@@ -1,7 +1,7 @@
 # EcoAgent Master Spec
 
 > 整合版。涵盖全部 9 份 sub-spec (S00-S08)，标记已有代码实现状态。
-> 最后更新: 2026-07-23
+> 最后更新: 2026-07-24
 
 ---
 
@@ -111,14 +111,14 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 | **Agent 内嵌** | ecoagent/tools/memory.py + graph.py | MemoryTool 替代 AgentMemoryPlugin (Task 4.6.5 ✅) |
 | **Chat UI** | ui/Home.py + Live Dissect | Streamlit 对话页面 — 消息气泡 + Live Dissect 推理展示 (Task 4.7 ✅) |
 | **KB UI** | ui/pages/03_Knowledge_Base.py | Streamlit 知识库管理 — 上传/列表/删除/搜索 (Task 4.9 ✅) |
-| **全部测试** | tests/*.py | 31 个测试文件，709 用例全部通过 |
+| **全部测试** | tests/*.py | 53 个测试文件全部通过 |
 
 ### ⬜ 未实现模块（按优先级）
 
 | 模块 | 文件/说明 | 前置 | Task |
 |---|---|---|---|
 | **Trace Dashboard** | ~~ui/pages/01_Trace_Dashboard.py~~ | 已取消，inline Live Dissect 替代 | ❌ 4.8 |
-| **全量回归 + 文档** | README.md, spec 更新 | 全部前置 | 4.10 |
+| **全量回归** | 全部测试通过 | 全部前置 | 4.10 ✅ |
 
 ---
 
@@ -532,10 +532,13 @@ E:\EcoAgent\
 │       └── seed.py
 │
 ├── ui/                           # ✅ Task 4.7, 4.9
-│   ├── Home.py                  # ⬜
+│   ├── __init__.py               # ✅
+│   ├── Home.py                   # ✅ Streamlit Chat + Live Dissect
+│   ├── api_client.py             # ✅ FastAPI 后端客户端封装
+│   ├── utils.py                  # ✅ UI 工具函数（CSS/复制按钮/打字指示器）
+│   ├── style.css                 # ✅ 自定义样式
 │   └── pages/
-│       ├── 01_Trace_Dashboard.py # ⬜
-│       └── 03_Knowledge_Base.py  # ✅
+│       └── 03_Knowledge_Base.py  # ✅ KB 管理（上传/列表/删除/搜索/状态可视化）
 │
 ├── tests/                        # ✅ 31 个文件, 709 用例
 ├── docs/
