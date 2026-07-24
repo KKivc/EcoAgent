@@ -19,6 +19,7 @@ jobs:
         run: |
           pip install uv
           uv sync --group dev
+          uv pip install -e .
       - name: Ruff check
         run: uv run ruff check .
 
@@ -34,6 +35,7 @@ jobs:
         run: |
           pip install uv
           uv sync --group dev
+          uv pip install -e .
       - name: Ruff format check
         run: uv run ruff format --check .
 
@@ -49,5 +51,6 @@ jobs:
         run: |
           pip install uv
           uv sync --group dev
+          uv pip install -e .
       - name: Run tests
         run: uv run pytest --cov=ecoagent --cov-report=term --cov-fail-under=80
