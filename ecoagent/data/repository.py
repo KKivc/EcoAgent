@@ -137,13 +137,13 @@ class UserRepository:
         user.preferences = json.dumps(preferences, ensure_ascii=False)
         await self.session.flush()
         await self.session.commit()
-    
+
     async def get_by_level(self, level: str) -> list[User]:
         """按用户级别查询用户。"""
         stmt = select(User).where(User.level == level)
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
-    
+
     async def get_by_phone(self, phone: str) -> User | None:
         """按手机号查询用户。"""
         stmt = select(User).where(User.phone == phone)
