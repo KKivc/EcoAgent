@@ -33,6 +33,8 @@ jobs:
         run: uv run ruff check .
 
       - name: Test
+        env:
+          OPENCODE_API_KEY: sk-test-dummy
         run: uv run pytest --tb=short --cov=ecoagent --cov-report=xml --cov-report=term-missing
 
       - name: Upload coverage
