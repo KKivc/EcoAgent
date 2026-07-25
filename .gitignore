@@ -16,8 +16,8 @@ build/
 .idea/
 
 # Data (runtime files)
-data/
-!data/.gitkeep
+/data/
+!/data/.gitkeep
 
 # OS
 .DS_Store

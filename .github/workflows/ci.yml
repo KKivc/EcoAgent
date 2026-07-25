@@ -26,16 +26,11 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      - name: Validate import
-        run: PYTHONPATH="${{ github.workspace }}" .venv/bin/python -c "import ecoagent.data; print('OK:', ecoagent.data.__file__)"
-
       - name: Lint
         run: uv run ruff check .
 
       - name: Test
-        env:
-          PYTHONPATH: ${{ github.workspace }}
-        run: .venv/bin/python -m pytest --tb=short --cov=ecoagent --cov-report=xml --cov-report=term-missing
+        run: uv run pytest --tb=short --cov=ecoagent --cov-report=xml --cov-report=term-missing
 
       - name: Upload coverage
         uses: codecov/codecov-action@v5

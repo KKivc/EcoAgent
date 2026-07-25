@@ -19,7 +19,7 @@ __pycache__/
 .idea/
 
 # Runtime data (bind-mount these in production)
-data/
+/data/
 
 # Not needed in image
 tests/
