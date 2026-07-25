@@ -23,18 +23,19 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
-      - name: Install dependencies (no project)
-        run: uv sync --frozen --no-install-project
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Ensure project installed
+        run: uv pip install -e .
 
       - name: Debug
-        run: uv run python -c "import ecoagent.data; print(ecoagent.data.__file__)" 2>&1 || echo "not installed — OK, using source"
+        run: uv run python -c "import ecoagent.data; print('OK:', ecoagent.data.__file__)"
 
       - name: Lint
         run: uv run ruff check .
 
       - name: Test
-        env:
-          PYTHONPATH: ${{ github.workspace }}
         run: uv run pytest --tb=short --cov=ecoagent --cov-report=xml --cov-report=term-missing
 
       - name: Upload coverage
