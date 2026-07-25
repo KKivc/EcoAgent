@@ -99,10 +99,7 @@ class OrderRepository:
 
     async def get_with_logistics(self, order_no: str) -> dict | None:
         """查询订单及其物流信息。"""
-        stmt = (
-            select(Order)
-            .where(Order.order_no == order_no)
-        )
+        stmt = select(Order).where(Order.order_no == order_no)
         result = await self.session.execute(stmt)
         order = result.scalar_one_or_none()
         if order is None:
@@ -149,6 +146,7 @@ class UserRepository:
         stmt = select(User).where(User.phone == phone)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
 
 class LogisticRepository:
     """物流数据仓库"""

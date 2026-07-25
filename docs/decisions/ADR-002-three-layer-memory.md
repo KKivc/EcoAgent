@@ -55,7 +55,27 @@ EcoAgent 需要在多轮对话中管理记忆。电商客服场景有三个层�
 
 1. 将本轮 user_msg + assistant_msg 交给 LLM
 2. LLM 提取出结构化的记忆片段（按 DISTILL_PROMPT 的格式约束）
-3. 提取结果同时写入 ChromaDB（向量索引）和 BM25 索引（关键字索引）
+3. **Pydantic schema 校验**：运行时检查 facts/preferences 类型（`[{"text", "confidence"}]`），
+   兼容旧版纯字符串格式自动降级，类型不匹配时静默丢弃不崩溃
+4. **JSON 格式恢复**：LLM 返回格式错误时自动重试 1 次（temperature 0.3→0.0），
+   并通过正则提取 ` ```json ` 代码块做 fallback
+5. 提取结果同时写入 ChromaDB（向量索引）和 BM25 索引（关键字索引），
+   **metadata 增加 confidence 评分**字段，支持检索时按重要性过滤
+
+#### confidence 评分设计
+
+| 分值 | 含义 | 场景 |
+|---|---|---|
+| 0.9 ± 0.05 | 用户明确陈述 | "我叫张三"、购买记录 |
+| 0.7 ± 0.05 | 用户表达倾向 | "觉得华为不错"、"苹果太贵" |
+| 0.5 | 上下文推断 | 问华为退货→推断有华为产品 |
+| < 0.5 | 不存储（prompt 约束） | 模糊表达不提取 |
+
+不存储低于 0.5 的信息。LLM 未输出 confidence 时默认 0.7（兼容旧版纯字符串）。
+
+#### 负面示例（Prompt 级 Precision 控制）
+
+纯问候/礼貌用语、情绪表达、动作描述、客服说明性回复、完整 PII 不提取。
 
 ## Alternatives Considered
 
@@ -94,6 +114,10 @@ EcoAgent 需要在多轮对话中管理记忆。电商客服场景有三个层�
 - PromptManager 统一拼接三层记忆，超 token 预算时自动压缩早期 L1 内容为 JSON 概要
 - SessionDistiller 的 LLM 调用是异步 fire-and-forget，不阻塞主流程
 - ChromaDB 的 `Collection` 按 thread_id 分区，避免不同用户的数据串扰
+- Distiller 增加 **Pydantic 运行时类型校验** + **JSON 格式恢复重试** + **负面示例 prompt 约束**，
+  防止 LLM 格式错误或幻觉导致的数据污染
+- confidence 评分支持检索时按重要性过滤（如 WHERE confidence >= 0.7），
+  抑制低质量记忆的检索排名
 
 ## References
 

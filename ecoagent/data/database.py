@@ -19,8 +19,8 @@ def get_engine():
         cfg = load_config()
         _engine = create_async_engine(
             cfg.database_url,
-            pool_size=20,   # 池里最多 20 个连接
-            max_overflow=10, # 偶尔爆发时还可以再多 10 个
+            pool_size=20,  # 池里最多 20 个连接
+            max_overflow=10,  # 偶尔爆发时还可以再多 10 个
             pool_timeout=30,
         )
     return _engine

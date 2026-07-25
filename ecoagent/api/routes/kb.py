@@ -155,7 +155,9 @@ async def upload_document(
     # 内容级别去重：相同 hash 跳过入库
     if file_hash in hash_store:
         existing = hash_store[file_hash]
-        logger.info("Duplicate detected: %s (same content as %s), skipping ingest", filename, existing)
+        logger.info(
+            "Duplicate detected: %s (same content as %s), skipping ingest", filename, existing
+        )
         return UploadResponse(
             filename=filename,
             chunk_count=0,

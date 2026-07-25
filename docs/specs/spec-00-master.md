@@ -190,7 +190,7 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 
 | 组件 | 检索方式 | 数据源 | 写入者 |
 |---|---|---|---|
-| ChromaDB | 向量 (dense) | LLM 蒸馏摘要/事实/偏好 | `SessionDistiller` |
+| ChromaDB | 向量 (dense) | LLM 蒸馏摘要/事实/偏好（带 confidence 评分） | `SessionDistiller` |
 | SQLite FTS5 | BM25 (稀疏) | 同上 | `BM25Index` |
 | HybridRetriever | RRF 融合 | 双路 → 排序 | 只读 |
 
@@ -198,9 +198,15 @@ docker compose up -d                 # 启动 Neo4j + Redis（新增）
 ```
 L1 原始对话
   → 按 turn 切块
-  → LLM 提取 {facts, preferences, summary, questions}
-  → ChromaDB.add(documents=[提取结果], metadatas=[{type, source_msg_id, thread_id}])
-  → BM25Index.add(documents=[提取结果])
+  → LLM 提取 {facts(带confidence), preferences(带confidence), summary, questions, profile}
+  → Pydantic schema 校验类型 + 自动修正常见格式偏差
+     - facts/preferences: `[{"text", "confidence"}]`，兼容旧版纯字符串
+     - questions: 必须是字符串列表
+     - 类型不匹配时降级为空，不崩溃
+  → LLM 返回格式错误时自动重试 1 次（temperature=0.3→0.0）
+  → JSON 代码块 fallback 提取
+  → ChromaDB.add(documents=[], metadatas=[{type, confidence, source_msg_id, thread_id}])
+  → BM25Index.add(documents=[])
 ```
 
 **检索流程：**

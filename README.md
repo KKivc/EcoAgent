@@ -165,6 +165,57 @@ EcoAgent/
 - **覆盖**: 53 个测试文件，核心模块 ≥ 80%
 - **Mock**: LLM → MonkeyPatch, ChromaDB → tmp_path, Redis → fakeredis, FastAPI → TestClient
 
+## CI/CD & 部署
+
+### GitHub Actions 流水线
+
+每次 push / PR 到 `main` 分支自动触发：
+
+| 阶段 | 操作 | 触发条件 |
+|------|------|----------|
+| **Lint** | `ruff check .` | push / PR |
+| **Test** | `pytest --cov` — 720+ 测试用例 | push / PR |
+| **Docker** | 构建 → 推送到 ghcr.io | push 到 main (lint+test 通过后) |
+
+### Docker 镜像
+
+镜像发布在 **GitHub Container Registry**：
+
+```bash
+# 拉取最新镜像
+docker pull ghcr.io/kkivc/ecoagent:latest
+
+# 启动 API 服务（需传入 LLM API Key）
+docker run -d -p 8000:8000 \
+  -e OPENCODE_API_KEY=your_api_key \
+  ghcr.io/kkivc/ecoagent:latest
+
+# 同时启动基础设施（Redis / Neo4j）
+docker compose up -d
+```
+
+镜像标签：
+
+| 标签 | 说明 |
+|------|------|
+| `latest` | 最新 main 分支构建 |
+| `main` | 同 latest |
+| `sha-<short>` | 每次提交的不可变标签 |
+
+> **注意**：镜像不含运行时 API Key，启动时必须通过 `-e` 注入 `OPENCODE_API_KEY`。
+> 其他组件（Neo4j / Embedding / Redis）未设置时自动降级，不影响核心对话功能。
+
+### 自定义部署
+
+```bash
+# 构建自定义镜像
+docker build -t ecoagent:custom .
+
+# 或源码直接运行
+uv sync
+uv run uvicorn ecoagent.api.main:app --host 0.0.0.0 --port 8000
+```
+
 ## 屏幕截图
 
 <p align="center">

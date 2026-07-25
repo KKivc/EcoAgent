@@ -35,7 +35,9 @@ class Order(Base):
     product_id: Mapped[int]
     quantity: Mapped[int]
     total_price: Mapped[float]
-    status: Mapped[str] = mapped_column(String(20))  # pending / shipped / delivered / returned / refunding
+    status: Mapped[str] = mapped_column(
+        String(20)
+    )  # pending / shipped / delivered / returned / refunding
     created_at: Mapped[datetime] = mapped_column(default=func.now())
     updated_at: Mapped[datetime] = mapped_column(default=func.now(), onupdate=func.now())
 
