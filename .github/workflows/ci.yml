@@ -37,10 +37,11 @@ jobs:
           OPENCODE_API_KEY: sk-test-dummy
         run: uv run pytest --tb=short --cov=ecoagent --cov-report=xml --cov-report=term-missing
 
-      - name: Upload coverage
+      - name: Upload coverage (if Codecov token set)
         uses: codecov/codecov-action@v5
+        if: env.CODECOV_TOKEN != ''
         with:
-          file: ./coverage.xml
+          files: ./coverage.xml
           fail_ci_if_error: false
 
   docker:
