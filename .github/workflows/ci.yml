@@ -24,48 +24,18 @@ jobs:
           cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
-        run: |
-          uv sync --frozen
-          ls .venv/lib/python*/site-packages/ecoagent/ 2>/dev/null || echo "checking alternative paths"
-          find .venv -path "*/ecoagent/data" -type d 2>/dev/null
-          uv run python -c "import sys; [print(p) for p in sys.path if 'eco' in p.lower()]"
+        run: uv sync --frozen
 
-      - name: Debug package import
-        continue-on-error: true
-        run: |
-          uv run python -c "
-import sys, os
-# Check if ecoagent is on disk
-print('cwd:', os.getcwd())
-print('ecoagent dir exists:', os.path.isdir('ecoagent'))
-print('ecoagent/data dir exists:', os.path.isdir('ecoagent/data'))
-print('sys.path:')
-for p in sys.path:
-    print(f'  {p}')
-# Try import step by step
-try:
-    import ecoagent
-    print('ecoagent.__file__:', ecoagent.__file__)
-    print('ecoagent.__path__:', ecoagent.__path__)
-    import ecoagent.data
-    print('ecoagent.data.__file__:', ecoagent.data.__file__)
-except Exception as e:
-    print(f'Import failed: {e}')
-    import traceback
-    traceback.print_exc()
-"
+      - name: Validate import
+        run: PYTHONPATH="${{ github.workspace }}" .venv/bin/python -c "import ecoagent.data; print('OK:', ecoagent.data.__file__)"
 
       - name: Lint
         run: uv run ruff check .
 
-      - name: Test (direct venv)
-        run: |
-          .venv/bin/python -c "
-import sys
-sys.path.insert(0, '.')
-from ecoagent.data.models import Base
-print('OK: imported Base from ecoagent.data.models')
-"
+      - name: Test
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: .venv/bin/python -m pytest --tb=short --cov=ecoagent --cov-report=xml --cov-report=term-missing
 
       - name: Upload coverage
         uses: codecov/codecov-action@v5
