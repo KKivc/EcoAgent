@@ -111,6 +111,7 @@ def _render_upload_area(client: ApiClient) -> None:
 
     if st.button("🚀 开始上传", type="primary", use_container_width=True):
         ok_count = 0
+        dup_count = 0
         fail_count = 0
         for f in uploaded_files:
             if (f.size or 0) > _MAX_SIZE:
@@ -118,13 +119,17 @@ def _render_upload_area(client: ApiClient) -> None:
                 continue
             with st.status(f"📄 正在处理 {f.name}…", expanded=True) as _:
                 result = asyncio.run(client.upload_document(f))
-            if result is not None:
-                ok_count += 1
-            else:
+            if result is None:
                 fail_count += 1
+            elif "跳过重复" in result.get("message", ""):
+                dup_count += 1
+            else:
+                ok_count += 1
 
         if ok_count > 0:
             st.success(f"✅ {ok_count} 个文件上传成功，正在后台入库")
+        if dup_count > 0:
+            st.info(f"⏭️ {dup_count} 个文件跳过（内容与已有文档重复）")
         if fail_count > 0:
             st.error(f"❌ {fail_count} 个文件上传失败")
         st.session_state.pop("_kb_docs_cache", None)

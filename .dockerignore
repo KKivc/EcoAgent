@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ruff_cache/
+
+# Virtual env (already rebuilt inside Docker)
+.venv/
+
+# Environment
+.env
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.vscode/
+.idea/
+
+# Runtime data (bind-mount these in production)
+data/
+
+# Not needed in image
+tests/
+docs/
