@@ -23,13 +23,11 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
-      - name: Install dependencies
-        run: uv sync --frozen
+      - name: Install dependencies (no project)
+        run: uv sync --frozen --no-install-project
 
-      - name: Debug package installation
-        run: |
-          uv run python -c "import ecoagent; print(ecoagent.__file__)"
-          uv run python -c "import ecoagent.data; print(ecoagent.data.__file__)" 2>&1 || echo "ecoagent.data NOT FOUND - will use PYTHONPATH fallback"
+      - name: Debug
+        run: uv run python -c "import ecoagent.data; print(ecoagent.data.__file__)" 2>&1 || echo "not installed — OK, using source"
 
       - name: Lint
         run: uv run ruff check .
